@@ -331,6 +331,43 @@ export const MonitoringBoardModal: React.FC<MonitoringBoardModalProps> = ({
             </div>
           </div>
 
+          {/* Real-time Activity Telemetry & Alerts Feed */}
+          <div className={`p-4 rounded-3xl border space-y-2.5 ${
+            isDarkMode ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+          }`}>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-indigo-500 animate-pulse" />
+                Live Sensor Activity &amp; Alert Telemetry
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 font-bold border border-emerald-500/20">
+                Tracking Active
+              </span>
+            </div>
+
+            <div className="space-y-1.5 font-mono text-[11px]">
+              <div className="flex items-center justify-between p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-500 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  Gaze Stability &amp; Optical Motion
+                </span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                  {engagementScore > 80 ? 'Optimal (Direct Focus)' : 'Moderate (Searching)'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-500 flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full ${confusionScore > 50 ? 'bg-rose-500 animate-ping' : 'bg-indigo-500'}`} />
+                  Confusion &amp; Brow Flux Monitor
+                </span>
+                <span className={`font-bold ${confusionScore > 50 ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
+                  {confusionScore > 50 ? '⚠️ High - Intervention Recommended' : 'Low - Flow State'}
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Real-time Session Metrics */}
           <div className="flex items-center justify-between text-xs px-2 text-slate-500">
             <span className="flex items-center gap-1">

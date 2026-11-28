@@ -51,6 +51,12 @@ export const InteractiveWhiteboard: React.FC<InteractiveWhiteboardProps> = ({
   const [interactiveForce, setInteractiveForce] = useState<number>(30);
   const [interactiveMass, setInteractiveMass] = useState<number>(6);
 
+  // Interactive controls for Discrete Mathematics & Logic
+  const [boolP, setBoolP] = useState<boolean>(true);
+  const [boolQ, setBoolQ] = useState<boolean>(false);
+  const [activeSetOp, setActiveSetOp] = useState<'intersect' | 'union' | 'diffA' | 'diffB'>('intersect');
+  const [activeDiscreteTab, setActiveDiscreteTab] = useState<'truth_table' | 'venn' | 'graph'>('truth_table');
+
   const clearCanvas = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -115,6 +121,399 @@ export const InteractiveWhiteboard: React.FC<InteractiveWhiteboardProps> = ({
 
     const allTitles = (currentStep.title + ' ' + topicTitle + ' ' + conceptTitle).toLowerCase();
     const isPhotosynthesis = allTitles.includes('photo') || allTitles.includes('plant') || allTitles.includes('chloroplast');
+
+    const isDiscreteMath =
+      currentStep.type === 'discrete_math' ||
+      currentStep.type === 'truth_table' ||
+      currentStep.type === 'venn' ||
+      currentStep.type === 'graph' ||
+      allTitles.includes('discrete') ||
+      allTitles.includes('truth table') ||
+      allTitles.includes('logic') ||
+      allTitles.includes('proposition') ||
+      allTitles.includes('set theory') ||
+      allTitles.includes('venn') ||
+      allTitles.includes('induction') ||
+      allTitles.includes('graph theory') ||
+      allTitles.includes('boolean');
+
+    // DIAGRAM TYPE 0: DISCRETE MATHEMATICS & PROPOSITIONAL LOGIC VISUALIZER
+    if (isDiscreteMath) {
+      // Dynamic logic operations evaluation
+      const notP = !boolP;
+      const notQ = !boolQ;
+      const pAndQ = boolP && boolQ;
+      const pOrQ = boolP || boolQ;
+      const pImpliesQ = !boolP || boolQ; // F only when T -> F
+      const pIffQ = boolP === boolQ;
+      const pXorQ = boolP !== boolQ;
+
+      // Determine initial sub-tab based on unit data or state
+      const defaultTab = data?.diagramCategory === 'venn' || allTitles.includes('venn') || allTitles.includes('set')
+        ? 'venn'
+        : data?.diagramCategory === 'graph' || allTitles.includes('graph') || allTitles.includes('tree')
+        ? 'graph'
+        : 'truth_table';
+
+      const currentTab = activeDiscreteTab || defaultTab;
+
+      return (
+        <div className="flex flex-col h-full justify-between p-4 sm:p-6 overflow-y-auto">
+          {/* Header & Sub-Tab Switcher */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div>
+              <span className="px-3 py-1 bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 rounded-full text-xs font-bold uppercase tracking-wider border border-indigo-500/20">
+                Interactive Discrete Mathematics Lab
+              </span>
+              <h4 className={`text-base sm:text-lg font-black mt-1 ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                {currentStep.title}
+              </h4>
+            </div>
+
+            {/* Mode Selector Tabs */}
+            <div className="flex items-center gap-1 p-1 rounded-2xl border text-xs font-bold bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800">
+              <button
+                onClick={() => setActiveDiscreteTab('truth_table')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  currentTab === 'truth_table' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                📊 Truth Table
+              </button>
+              <button
+                onClick={() => setActiveDiscreteTab('venn')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  currentTab === 'venn' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                ⭕ Sets &amp; Venn
+              </button>
+              <button
+                onClick={() => setActiveDiscreteTab('graph')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  currentTab === 'graph' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                🕸️ Graph Theory
+              </button>
+            </div>
+          </div>
+
+          {/* TAB 1: INTERACTIVE TRUTH TABLE & PROPOSITIONAL LOGIC GATES */}
+          {currentTab === 'truth_table' && (
+            <div className="space-y-3">
+              {/* Interactive Variable Controls Box */}
+              <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 ${
+                isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}>
+                <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500">Variable P:</span>
+                    <button
+                      onClick={() => setBoolP(!boolP)}
+                      className={`px-3 py-1 rounded-xl text-xs font-black transition-all shadow-sm ${
+                        boolP
+                          ? 'bg-emerald-500 text-white shadow-emerald-500/20'
+                          : 'bg-rose-500 text-white shadow-rose-500/20'
+                      }`}
+                    >
+                      P = {boolP ? 'TRUE (1)' : 'FALSE (0)'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500">Variable Q:</span>
+                    <button
+                      onClick={() => setBoolQ(!boolQ)}
+                      className={`px-3 py-1 rounded-xl text-xs font-black transition-all shadow-sm ${
+                        boolQ
+                          ? 'bg-emerald-500 text-white shadow-emerald-500/20'
+                          : 'bg-rose-500 text-white shadow-rose-500/20'
+                      }`}
+                    >
+                      Q = {boolQ ? 'TRUE (1)' : 'FALSE (0)'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="text-xs text-slate-500 font-mono">
+                  Active State: <span className="text-indigo-600 font-bold">{boolP ? 'T' : 'F'}, {boolQ ? 'T' : 'F'}</span>
+                </div>
+              </div>
+
+              {/* Dynamic Logic Evaluator Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className={`p-3 rounded-2xl border text-center transition-all ${
+                  pAndQ ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : isDarkMode ? 'bg-slate-900/60 border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                }`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Conjunction (AND)</div>
+                  <div className="font-mono text-sm font-black mt-1">P ∧ Q</div>
+                  <div className={`text-base font-black mt-0.5 ${pAndQ ? 'text-emerald-500' : 'text-slate-400'}`}>
+                    {pAndQ ? 'TRUE ✓' : 'FALSE ✗'}
+                  </div>
+                </div>
+
+                <div className={`p-3 rounded-2xl border text-center transition-all ${
+                  pOrQ ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : isDarkMode ? 'bg-slate-900/60 border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                }`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Disjunction (OR)</div>
+                  <div className="font-mono text-sm font-black mt-1">P ∨ Q</div>
+                  <div className={`text-base font-black mt-0.5 ${pOrQ ? 'text-emerald-500' : 'text-slate-400'}`}>
+                    {pOrQ ? 'TRUE ✓' : 'FALSE ✗'}
+                  </div>
+                </div>
+
+                <div className={`p-3 rounded-2xl border text-center transition-all ${
+                  pImpliesQ ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-400'
+                }`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Implication (IF...THEN)</div>
+                  <div className="font-mono text-sm font-black mt-1">P → Q</div>
+                  <div className={`text-base font-black mt-0.5 ${pImpliesQ ? 'text-emerald-500' : 'text-rose-500'}`}>
+                    {pImpliesQ ? 'TRUE ✓' : 'FALSE ✗'}
+                  </div>
+                </div>
+
+                <div className={`p-3 rounded-2xl border text-center transition-all ${
+                  pIffQ ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : isDarkMode ? 'bg-slate-900/60 border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                }`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Equivalence (IFF)</div>
+                  <div className="font-mono text-sm font-black mt-1">P ↔ Q</div>
+                  <div className={`text-base font-black mt-0.5 ${pIffQ ? 'text-emerald-500' : 'text-slate-400'}`}>
+                    {pIffQ ? 'TRUE ✓' : 'FALSE ✗'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Truth Table Grid with Dynamic Active Row Highlight */}
+              <div className={`rounded-2xl border overflow-hidden ${
+                isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+              }`}>
+                <table className="w-full text-xs text-left">
+                  <thead className={`text-[11px] uppercase tracking-wider font-bold border-b ${
+                    isDarkMode ? 'bg-slate-900 text-slate-400 border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'
+                  }`}>
+                    <tr>
+                      <th className="py-2.5 px-3">P</th>
+                      <th className="py-2.5 px-3">Q</th>
+                      <th className="py-2.5 px-3 font-mono">¬P</th>
+                      <th className="py-2.5 px-3 font-mono">P ∧ Q</th>
+                      <th className="py-2.5 px-3 font-mono">P ∨ Q</th>
+                      <th className="py-2.5 px-3 font-mono text-indigo-600 dark:text-indigo-400">P → Q</th>
+                      <th className="py-2.5 px-3 font-mono">P ↔ Q</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
+                    {[
+                      { p: true, q: true, notP: 'F', and: 'T', or: 'T', imp: 'T', iff: 'T' },
+                      { p: true, q: false, notP: 'F', and: 'F', or: 'T', imp: 'F', iff: 'F' },
+                      { p: false, q: true, notP: 'T', and: 'F', or: 'T', imp: 'T', iff: 'F' },
+                      { p: false, q: false, notP: 'T', and: 'F', or: 'F', imp: 'T', iff: 'T' }
+                    ].map((row, idx) => {
+                      const isActive = boolP === row.p && boolQ === row.q;
+                      return (
+                        <tr
+                          key={idx}
+                          className={`transition-colors ${
+                            isActive
+                              ? 'bg-indigo-500/20 font-black text-indigo-700 dark:text-indigo-300'
+                              : isDarkMode ? 'hover:bg-slate-900/40 text-slate-300' : 'hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <td className="py-2 px-3">{row.p ? 'T' : 'F'} {isActive && '👈'}</td>
+                          <td className="py-2 px-3">{row.q ? 'T' : 'F'}</td>
+                          <td className="py-2 px-3">{row.notP}</td>
+                          <td className="py-2 px-3">{row.and}</td>
+                          <td className="py-2 px-3">{row.or}</td>
+                          <td className={`py-2 px-3 font-bold ${row.imp === 'F' ? 'text-rose-500' : 'text-emerald-500'}`}>{row.imp}</td>
+                          <td className="py-2 px-3">{row.iff}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: INTERACTIVE SET THEORY VENN DIAGRAM */}
+          {currentTab === 'venn' && (
+            <div className="space-y-3">
+              {/* Region Filter Buttons */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-500">Highlight Operation:</span>
+                <button
+                  onClick={() => setActiveSetOp('intersect')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    activeSetOp === 'intersect' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Intersection (A ∩ B)
+                </button>
+                <button
+                  onClick={() => setActiveSetOp('union')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    activeSetOp === 'union' ? 'bg-cyan-600 text-white shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Union (A ∪ B)
+                </button>
+                <button
+                  onClick={() => setActiveSetOp('diffA')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    activeSetOp === 'diffA' ? 'bg-amber-600 text-white shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Difference (A \ B)
+                </button>
+                <button
+                  onClick={() => setActiveSetOp('diffB')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    activeSetOp === 'diffB' ? 'bg-rose-600 text-white shadow-sm' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Difference (B \ A)
+                </button>
+              </div>
+
+              {/* SVG VENN DIAGRAM */}
+              <div className={`p-4 rounded-3xl border flex items-center justify-center ${
+                isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+              }`}>
+                <svg viewBox="0 0 500 220" className="w-full max-w-md select-none">
+                  <defs>
+                    <clipPath id="circleA-clip">
+                      <circle cx="190" cy="110" r="85" />
+                    </clipPath>
+                    <clipPath id="circleB-clip">
+                      <circle cx="310" cy="110" r="85" />
+                    </clipPath>
+                  </defs>
+
+                  {/* Universal Set Rectangle */}
+                  <rect x="20" y="10" width="460" height="200" rx="16" fill="none" stroke={isDarkMode ? '#334155' : '#e2e8f0'} strokeWidth="2" strokeDasharray="4 4" />
+                  <text x="40" y="32" fill="#64748b" fontSize="11" fontWeight="bold">Universal Set (U)</text>
+
+                  {/* Set A Circle */}
+                  <circle
+                    cx="190"
+                    cy="110"
+                    r="85"
+                    fill={activeSetOp === 'union' || activeSetOp === 'diffA' ? '#6366f1' : '#6366f1'}
+                    fillOpacity={activeSetOp === 'diffA' ? '0.45' : activeSetOp === 'union' ? '0.35' : '0.15'}
+                    stroke="#6366f1"
+                    strokeWidth="3"
+                  />
+
+                  {/* Set B Circle */}
+                  <circle
+                    cx="310"
+                    cy="110"
+                    r="85"
+                    fill={activeSetOp === 'union' || activeSetOp === 'diffB' ? '#06b6d4' : '#06b6d4'}
+                    fillOpacity={activeSetOp === 'diffB' ? '0.45' : activeSetOp === 'union' ? '0.35' : '0.15'}
+                    stroke="#06b6d4"
+                    strokeWidth="3"
+                  />
+
+                  {/* Intersection Shading Overlay */}
+                  <circle
+                    cx="190"
+                    cy="110"
+                    r="85"
+                    clipPath="url(#circleB-clip)"
+                    fill={activeSetOp === 'intersect' ? '#10b981' : activeSetOp === 'union' ? '#6366f1' : '#0f172a'}
+                    fillOpacity={activeSetOp === 'intersect' ? '0.65' : activeSetOp === 'union' ? '0.45' : '0.05'}
+                  />
+
+                  {/* Labels */}
+                  <text x="140" y="80" fill="#6366f1" fontSize="14" fontWeight="black">Set A</text>
+                  <text x="140" y="115" fill="#6366f1" fontSize="11" opacity="0.8">1, 2, 5</text>
+
+                  <text x="340" y="80" fill="#06b6d4" fontSize="14" fontWeight="black">Set B</text>
+                  <text x="340" y="115" fill="#06b6d4" fontSize="11" opacity="0.8">6, 7, 8</text>
+
+                  <text x="250" y="105" textAnchor="middle" fill={activeSetOp === 'intersect' ? '#10b981' : '#334155'} fontSize="13" fontWeight="black">
+                    A ∩ B
+                  </text>
+                  <text x="250" y="125" textAnchor="middle" fill="#10b981" fontSize="10" fontWeight="bold">3, 4</text>
+                </svg>
+              </div>
+
+              {/* Explanatory Formula */}
+              <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-xs flex items-center justify-between">
+                <span className="font-mono text-indigo-700 dark:text-indigo-300 font-bold">
+                  {activeSetOp === 'intersect' && 'A ∩ B = { x | x ∈ A and x ∈ B } = { 3, 4 }'}
+                  {activeSetOp === 'union' && 'A ∪ B = { x | x ∈ A or x ∈ B } = { 1, 2, 3, 4, 5, 6, 7, 8 }'}
+                  {activeSetOp === 'diffA' && 'A \\ B = { x | x ∈ A and x ∉ B } = { 1, 2, 5 }'}
+                  {activeSetOp === 'diffB' && 'B \\ A = { x | x ∈ B and x ∉ A } = { 6, 7, 8 }'}
+                </span>
+                <span className="text-[10px] text-slate-500">Inclusion-Exclusion Principle</span>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: GRAPH THEORY NETWORK VISUALIZER */}
+          {currentTab === 'graph' && (
+            <div className="space-y-3">
+              <div className={`p-4 rounded-3xl border ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200 shadow-sm'}`}>
+                <svg viewBox="0 0 520 200" className="w-full max-w-lg mx-auto select-none">
+                  {/* Edges */}
+                  <line x1="80" y1="100" x2="220" y2="40" stroke="#6366f1" strokeWidth="3" />
+                  <text x="140" y="60" fill="#6366f1" fontSize="10" fontWeight="bold">w = 4</text>
+
+                  <line x1="80" y1="100" x2="220" y2="160" stroke="#10b981" strokeWidth="4" />
+                  <text x="140" y="145" fill="#10b981" fontSize="11" fontWeight="black">w = 2 (Best)</text>
+
+                  <line x1="220" y1="40" x2="420" y2="100" stroke="#6366f1" strokeWidth="3" />
+                  <text x="330" y="60" fill="#6366f1" fontSize="10" fontWeight="bold">w = 5</text>
+
+                  <line x1="220" y1="160" x2="420" y2="100" stroke="#10b981" strokeWidth="4" />
+                  <text x="330" y="145" fill="#10b981" fontSize="11" fontWeight="black">w = 1 (Best)</text>
+
+                  <line x1="220" y1="40" x2="220" y2="160" stroke="#94a3b8" strokeWidth="2" strokeDasharray="3 3" />
+                  <text x="230" y="105" fill="#94a3b8" fontSize="9">w = 3</text>
+
+                  {/* Nodes */}
+                  <g transform="translate(80, 100)">
+                    <circle cx="0" cy="0" r="22" fill="#6366f1" stroke="#818cf8" strokeWidth="3" />
+                    <text x="0" y="4" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="bold">V₁</text>
+                    <text x="0" y="34" textAnchor="middle" fill="#64748b" fontSize="9" fontWeight="bold">Start</text>
+                  </g>
+
+                  <g transform="translate(220, 40)">
+                    <circle cx="0" cy="0" r="22" fill="#0ea5e9" stroke="#38bdf8" strokeWidth="3" />
+                    <text x="0" y="4" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="bold">V₂</text>
+                  </g>
+
+                  <g transform="translate(220, 160)">
+                    <circle cx="0" cy="0" r="22" fill="#10b981" stroke="#34d399" strokeWidth="3" />
+                    <text x="0" y="4" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="bold">V₃</text>
+                    <text x="0" y="34" textAnchor="middle" fill="#10b981" fontSize="9" fontWeight="bold">Shortest</text>
+                  </g>
+
+                  <g transform="translate(420, 100)">
+                    <circle cx="0" cy="0" r="22" fill="#f59e0b" stroke="#fbbf24" strokeWidth="3" />
+                    <text x="0" y="4" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="bold">V₄</text>
+                    <text x="0" y="34" textAnchor="middle" fill="#f59e0b" fontSize="9" fontWeight="bold">Goal</text>
+                  </g>
+                </svg>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className={`p-2.5 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <span className="font-bold text-indigo-500">Handshaking Lemma:</span>
+                  <p className="font-mono text-[11px] text-slate-500">Σ degree(v) = 2|E| (Every edge connects 2 vertices)</p>
+                </div>
+                <div className={`p-2.5 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                  <span className="font-bold text-emerald-500">Dijkstra Shortest Path:</span>
+                  <p className="font-mono text-[11px] text-slate-500">V₁ ➔ V₃ ➔ V₄ (Total Cost: 2 + 1 = 3) ✓</p>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
 
     // DIAGRAM TYPE 1: BIOLOGY / PHOTOSYNTHESIS ANATOMICAL SOLAR REACTOR DIAGRAM
     if (currentStep.type === 'diagram' && data.inputs && data.processor && isPhotosynthesis) {

@@ -39,9 +39,10 @@ import { MonitoringBoardModal } from './components/MonitoringBoardModal';
 import { DiagramVisionModal } from './components/DiagramVisionModal';
 import { FloatingChatbot } from './components/FloatingChatbot';
 import { LessonDoubtStation } from './components/LessonDoubtStation';
+import { GeminiSettingsModal } from './components/GeminiSettingsModal';
 import { speechEngine } from './utils/speech';
 import { UI_TRANSLATIONS } from './utils/translations';
-import { analyzeStudentConfusionWithGemini } from './utils/gemini';
+import { analyzeStudentConfusionWithGemini, translateConceptWithGemini, hasConfiguredApiKey } from './utils/gemini';
 
 export const App: React.FC = () => {
   // Theme state: Starts strictly in Day Mode (light color) as requested
@@ -74,6 +75,7 @@ export const App: React.FC = () => {
   const [isUnitCompletionModalOpen, setIsUnitCompletionModalOpen] = useState<boolean>(false);
   const [isMonitoringBoardOpen, setIsMonitoringBoardOpen] = useState<boolean>(false);
   const [isDiagramVisionOpen, setIsDiagramVisionOpen] = useState<boolean>(false);
+  const [isGeminiSettingsOpen, setIsGeminiSettingsOpen] = useState<boolean>(false);
 
   // Live Student Monitoring & Reaction State
   const [faceMonitoringState, setFaceMonitoringState] = useState<StudentFaceMonitoringState>({
@@ -95,6 +97,35 @@ export const App: React.FC = () => {
   // Current active topic & concept
   const currentTopic = topics.find(t => t.id === selectedTopicId) || topics[0];
   const currentConcept: ConceptStep = currentTopic.concepts[currentConceptIndex] || currentTopic.concepts[0];
+
+  // Dynamic concept translation on languageMode change
+  useEffect(() => {
+    if (languageMode === 'en') return;
+    if (!currentConcept) return;
+
+    const currentExp = currentConcept.explanation?.[languageMode];
+    const englishExp = currentConcept.explanation?.en;
+
+    // If translation is missing or identical to English, fetch dynamic Gemini translation
+    if (!currentExp || currentExp === englishExp) {
+      translateConceptWithGemini({
+        concept: currentConcept,
+        targetLanguage: languageMode
+      }).then(translated => {
+        setTopics(prevTopics =>
+          prevTopics.map(top => {
+            if (top.id !== currentTopic.id) return top;
+            return {
+              ...top,
+              concepts: top.concepts.map(c => (c.id === currentConcept.id ? translated : c))
+            };
+          })
+        );
+      }).catch(err => {
+        console.warn('Dynamic concept translation failed:', err);
+      });
+    }
+  }, [languageMode, currentConcept?.id, currentTopic?.id]);
 
   // Settling-in countdown timer
   useEffect(() => {
@@ -916,6 +947,22 @@ export const App: React.FC = () => {
               <Sparkles className="w-4 h-4 text-indigo-600" />
             </button>
 
+            {/* Gemini API Key Connection Button */}
+            <button
+              onClick={() => setIsGeminiSettingsOpen(true)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-bold transition-all ${
+                hasConfiguredApiKey()
+                  ? isDarkMode
+                    ? 'bg-slate-900 hover:bg-slate-800 border-emerald-500/30 text-emerald-300'
+                    : 'bg-white hover:bg-emerald-50/50 border-emerald-200 text-emerald-700 shadow-sm'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400 text-amber-700 dark:text-amber-300 shadow-sm animate-pulse'
+              }`}
+              title="Configure Google Gemini API Key & AI Reasoning"
+            >
+              <Key className="w-3.5 h-3.5 text-amber-500" />
+              <span>{hasConfiguredApiKey() ? 'Gemini 1.5 Active' : 'Connect Gemini Key'}</span>
+            </button>
+
             {/* Multimodal Diagram Vision Button */}
             <button
               onClick={() => setIsDiagramVisionOpen(true)}
@@ -1442,6 +1489,17 @@ export const App: React.FC = () => {
             currentExpression: 'smiling',
             gazeStatus: 'direct'
           }));
+        }}
+        onOpenApiKeySettings={() => setIsGeminiSettingsOpen(true)}
+      />
+
+      {/* Google Gemini API Key & Reasoning Settings Modal */}
+      <GeminiSettingsModal
+        isOpen={isGeminiSettingsOpen}
+        onClose={() => setIsGeminiSettingsOpen(false)}
+        onApiKeySaved={() => {
+          // Re-render state to reflect key connection
+          setFaceMonitoringState(prev => ({ ...prev }));
         }}
       />
     </div>

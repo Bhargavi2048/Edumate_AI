@@ -1,4 +1,4 @@
-import { LanguageMode } from '../types';
+import { LanguageMode, ConceptStep } from '../types';
 
 // Google Gemini API Client for EduMate AI
 // PASTE YOUR GEMINI API KEY BELOW (or in .env as VITE_GEMINI_API_KEY)
@@ -14,9 +14,14 @@ const STORAGE_KEY_MODEL = 'edumate_gemini_model';
 
 export const getStoredApiKey = (): string => {
   return (
-    (import.meta as any).env?.VITE_GEMINI_API_KEY?.trim() ||
-    HARDCODED_GEMINI_API_KEY.trim() ||
     localStorage.getItem(STORAGE_KEY_API_KEY)?.trim() ||
+    sessionStorage.getItem(STORAGE_KEY_API_KEY)?.trim() ||
+    (import.meta as any).env?.VITE_GEMINI_API_KEY?.trim() ||
+    (import.meta as any).env?.GEMINI_API_KEY?.trim() ||
+    (window as any)?.__ENV__?.VITE_GEMINI_API_KEY?.trim() ||
+    (window as any)?.__ENV__?.GEMINI_API_KEY?.trim() ||
+    (window as any)?.__GEMINI_API_KEY__?.trim() ||
+    HARDCODED_GEMINI_API_KEY.trim() ||
     ''
   );
 };
@@ -37,6 +42,44 @@ export const hasConfiguredApiKey = (): boolean => {
   return Boolean(getStoredApiKey().trim());
 };
 
+export async function testGeminiApiKey(key: string): Promise<{ success: boolean; message: string }> {
+  const cleanKey = key.trim();
+  if (!cleanKey) return { success: false, message: 'API key cannot be empty' };
+
+  // Try candidate models in order of speed & availability
+  const candidateModels = ['gemini-1.5-flash', 'gemini-1.5-flash-latest', 'gemini-2.0-flash', 'gemini-1.5-pro'];
+
+  let lastError = '';
+  for (const model of candidateModels) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cleanKey}`;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'Ping test. Reply with: OK' }] }],
+          generationConfig: { maxOutputTokens: 10 }
+        })
+      });
+      if (resp.ok) {
+        setStoredApiKey(cleanKey);
+        setStoredModel(model);
+        return { success: true, message: `Connected successfully to Gemini (${model})!` };
+      }
+      const err = await resp.json().catch(() => ({}));
+      lastError = err.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
+      if (resp.status === 400 || resp.status === 403) {
+        // Bad key, no need to try other models
+        break;
+      }
+    } catch (e: any) {
+      lastError = e.message || 'Network error connecting to Gemini API';
+    }
+  }
+
+  return { success: false, message: lastError || 'Connection failed. Please check your Gemini API key.' };
+}
+
 export async function askGeminiTutor({
   prompt,
   systemInstruction,
@@ -56,8 +99,8 @@ export async function askGeminiTutor({
     throw new Error('NO_API_KEY');
   }
 
-  const model = getStoredModel();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${resolvedKey}`;
+  const preferredModel = getStoredModel();
+  const candidateModels = Array.from(new Set([preferredModel, 'gemini-1.5-flash', 'gemini-1.5-flash-latest', 'gemini-2.0-flash', 'gemini-1.5-pro']));
 
   const langDirective =
     language === 'ta'
@@ -99,33 +142,43 @@ Guidelines:
     }
   };
 
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
+  let lastError = '';
+  for (const model of candidateModels) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${resolvedKey}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      const msg = errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`;
-      throw new Error(msg);
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        const msg = errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`;
+        lastError = msg;
+        // If not found (404), try next model
+        if (response.status === 404) continue;
+        throw new Error(msg);
+      }
+
+      const data = await response.json();
+      const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+      if (!generatedText) {
+        throw new Error('Received empty response from Gemini API.');
+      }
+
+      return generatedText;
+    } catch (err: any) {
+      lastError = err.message || 'Gemini request error';
+      // If error is 404, loop will try next model
+      if (!err.message?.includes('404')) {
+        throw err;
+      }
     }
-
-    const data = await response.json();
-    const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!generatedText) {
-      throw new Error('Received empty response from Gemini API.');
-    }
-
-    return generatedText;
-  } catch (err: any) {
-    console.error('Gemini API Error:', err);
-    throw err;
   }
+
+  throw new Error(lastError || 'Gemini API call failed on all available models.');
 }
 
 export interface DoubtResolutionResult {
@@ -266,10 +319,11 @@ export async function askGeminiChat({
         .map(m => `${m.sender === 'student' ? studentName : 'Ms. Emily'}: ${m.text}`)
         .join('\n');
 
-      const prompt = `You are Ms. Emily, an all-subject personal AI tutor, academic mentor, and conversational study companion.
-The student can ask you about ANYTHING: science, physics, mathematics, coding, computer science, history, literature, biology, chemistry, general curiosity, exam techniques, languages, or life skills. You operate completely independently of any specific lesson.
+      const prompt = `You are Ms. Emily, an all-subject personal AI tutor, university professor, and conversational study mentor.
+The student can ask you about ANYTHING: Discrete Mathematics, Computer Science, Physics, Chemistry, Biology, Mathematics, Logic, Coding, Languages, Exam Prep, or general curiosity.
 
 Student Name: ${studentName}
+Active Subject Context: ${topicTitle} (Unit: ${conceptTitle})
 
 RECENT CONVERSATION HISTORY:
 ${recentHistory}
@@ -278,10 +332,11 @@ NEW STUDENT MESSAGE:
 "${message}"
 
 Instructions:
-1. Answer the student's question directly, accurately, and enthusiastically on whatever subject they asked about.
-2. Use vivid real-world analogies, intuitive step-by-step logic, and encouraging pedagogical guidance.
-3. Keep the response friendly, conversational, and concise (2-3 brief paragraphs).
-4. Conclude with a fun, engaging follow-up question or thought-provoking prompt to keep their curiosity alive.`;
+1. Answer the student's question directly, accurately, and enthusiastically with genuine academic depth.
+2. If asking about Discrete Mathematics, Logic, Truth Tables, Sets, or Graphs: explain the exact propositional symbols (∧, ∨, ¬, →, ↔), Venn regions, or graph properties!
+3. If asking in Tamil, Hindi, Spanish, French, or Telugu: reply in that language with warmth and clarity.
+4. Use a vivid real-world analogy and step-by-step reasoning (2-3 concise paragraphs).
+5. Conclude with a thought-provoking check question to test their understanding.`;
 
       const reply = await askGeminiTutor({
         prompt,
@@ -292,33 +347,202 @@ Instructions:
 
       return { reply, source: 'gemini_api' };
     } catch (err: any) {
-      console.warn('Gemini chat API call failed, falling back to universal Socratic engine:', err);
+      console.warn('Gemini chat API call failed, falling back to intelligent domain engine:', err);
+      // If error is authentication/quota error, inform user transparently
+      const isAuthError = err.message?.includes('API_KEY_INVALID') || err.message?.includes('403') || err.message?.includes('400');
+      if (isAuthError) {
+        return {
+          reply: `⚠️ Notice: Your Gemini API Key could not be authenticated (${err.message || 'invalid key'}). Please click "Connect Key" in the top bar to verify or update your key. Meanwhile, I will answer using our built-in STEM engine:\n\nRegarding "${message}": In ${topicTitle}, every principle builds logically from first principles. For example, inputs directly transform through deterministic governing laws into predictable outputs. What specific mechanism would you like to break down?`,
+          source: 'socratic_engine'
+        };
+      }
     }
   }
 
-  // Universal Socratic response when offline
+  // Universal Domain Socratic response when offline
   const mLower = message.toLowerCase();
   let universalReply = '';
 
-  if (mLower.includes('hello') || mLower.includes('hi') || mLower.includes('வணக்கம்') || mLower.includes('नमस्ते') || mLower.includes('hola') || mLower.includes('bonjour') || mLower.includes('హలో')) {
+  // 1. Greetings
+  if (mLower.includes('hello') || mLower.includes('hi') || mLower.includes('hey') || mLower.includes('வணக்கம்') || mLower.includes('नमस्ते') || mLower.includes('hola') || mLower.includes('bonjour') || mLower.includes('హలో')) {
     const greetings: Record<LanguageMode, string> = {
-      en: `Hello ${studentName}! I am Ms. Emily, your 24/7 universal personal AI tutor. You can ask me about any subject, whether it's math, physics, coding, biology, history, or study tips! What would you like to explore today?`,
-      ta: `வணக்கம் ${studentName}! நான் உங்கள் ஆசிரியை எமிலி. கணிதம், அறிவியல், கணினி, பொது அறிவு அல்லது எந்த ஒரு பாடத்தைப் பற்றியும் நீங்கள் என்னிடம் சுதந்திரமாகக் கேட்கலாம்! இன்று எதைப் பற்றி கற்க விரும்புகிறீர்கள்?`,
-      hi: `नमस्ते ${studentName}! मैं आपकी अध्यापिका सुश्री एमिली हूँ। आप मुझसे किसी भी विषय पर प्रश्न पूछ सकते हैं—गणित, विज्ञान, कोडिंग, या सामान्य ज्ञान! आज आप क्या सीखना चाहते हैं?`,
-      es: `¡Hola ${studentName}! Soy tu tutora personal Emily. ¡Puedes preguntarme sobre cualquier tema: matemáticas, física, programación, historia o consejos de estudio! ¿Qué te gustaría explorar hoy?`,
-      fr: `Bonjour ${studentName}! Je suis Mme Emily, votre tutrice IA. Vous pouvez me poser des questions sur n'importe quel sujet: maths, sciences, informatique ou culture générale! Que souhaitez-vous découvrir aujourd'hui?`,
-      te: `నమస్కారం ${studentName}! నేను మీ టీచర్ ఎమిలీని. మ్యాథ్స్, సైన్స్, కోడింగ్ లేదా జనరల్ నాలెడ్జ్—ఏ విషయమైనా నన్ను అడగవచ్చు! ఈరోజు మీరు ఏమి తెలుసుకోవాలనుకుంటున్నారు?`
+      en: `Hello ${studentName}! I am Ms. Emily, your personal AI tutor. Ask me anything on Discrete Mathematics, Physics, Logic, Calculus, Python, Biology, or study strategies! What topic are we tackling today?`,
+      ta: `வணக்கம் ${studentName}! நான் உங்கள் ஆசிரியை எமிலி. தனித்த கணிதம் (Discrete Math), இயற்பியல், வேதியியல், கணினி அல்லது எந்த ஒரு பாடத்தைப் பற்றியும் என்னிடம் கேட்கலாம்! இன்று எதைப் பற்றி கற்க விரும்புகிறீர்கள்?`,
+      hi: `नमस्ते ${studentName}! मैं आपकी अध्यापिका सुश्री एमिली हूँ। डिस्क्रीट मैथमेटिक्स, भौतिकी, कोडिंग, या किसी भी विषय पर आपका सवाल पूछें! आज आप क्या सीखना चाहते हैं?`,
+      es: `¡Hola ${studentName}! Soy tu tutora personal Emily. ¡Pregúntame sobre Matemáticas Discretas, Física, Algoritmos, Química o cualquier duda que tengas! ¿Qué exploramos hoy?`,
+      fr: `Bonjour ${studentName}! Je suis Mme Emily, votre tutrice IA. Posez-moi vos questions en Mathématiques Discrètes, Physique, Informatique ou Biologie! Que souhaitons-nous explorer?`,
+      te: `నమస్కారం ${studentName}! నేను మీ టీచర్ ఎమిలీని. డిస్క్రీట్ మ్యాథ్స్, ఫిజిక్స్, కోడింగ్ లేదా మీ పరీక్షల సన్నద్ధతపై ఏదైనా అడగండి! ఈరోజు ఏమి నేర్చుకుందాం?`
     };
-    universalReply = greetings[language] || greetings.en;
-  } else if (mLower.includes('why') || mLower.includes('காரணம்') || mLower.includes('क्यों') || mLower.includes('por qué') || mLower.includes('pourquoi') || mLower.includes('ఎందుకు')) {
-    universalReply = `That's a profound "Why" question! In nature and science, every phenomenon is governed by conservation laws and the drive toward equilibrium. When exploring "${message}", trace what forces or factors are at work and what balances them. What do you predict happens when one of those forces increases?`;
-  } else if (mLower.includes('how') || mLower.includes('எப்படி') || mLower.includes('कैसे') || mLower.includes('cómo') || mLower.includes('comment') || mLower.includes('ఎలా')) {
-    universalReply = `To understand how "${message}" works in practice, think of it in sequential stages: first you have the initial state and inputs, then a governing transformation rule operates on them, resulting in the final outcome. Breaking it down step by step makes the mechanism crystal clear! Which specific part would you like to dive deeper into?`;
-  } else {
-    universalReply = `Regarding "${message}": What a fascinating question, ${studentName}! Whether we look at this from a scientific, mathematical, or everyday perspective, the key is understanding the relationship between cause and effect. How does this connect with what you are curious about today?`;
+    return { reply: greetings[language] || greetings.en, source: 'socratic_engine' };
   }
 
-  return { reply: universalReply, source: 'socratic_engine' };
+  // 2. Discrete Mathematics & Logic
+  if (
+    mLower.includes('discrete') ||
+    mLower.includes('truth table') ||
+    mLower.includes('logic') ||
+    mLower.includes('proposition') ||
+    mLower.includes('set theory') ||
+    mLower.includes('venn') ||
+    mLower.includes('graph theory') ||
+    mLower.includes('induction') ||
+    mLower.includes('boolean') ||
+    mLower.includes('தர்க்க') ||
+    mLower.includes('கணிதம்') ||
+    mLower.includes('तर्क')
+  ) {
+    const discreteAnswers: Record<LanguageMode, string> = {
+      en: `In Discrete Mathematics & Propositional Logic regarding "${message}":
+Every complex argument reduces to fundamental truth values: True (1) or False (0).
+• Conjunction (P ∧ Q): True only when BOTH P and Q are True.
+• Disjunction (P ∨ Q): True when AT LEAST ONE variable is True.
+• Implication (P → Q): True in all cases EXCEPT when a True premise leads to a False conclusion (T → F is False)!
+• Biconditional (P ↔ Q): True whenever P and Q share identical truth values.
+
+In Set Theory and Graph Theory, nodes and edges map discrete relationships just like truth tables map logic. Would you like me to walk you through a specific truth table evaluation or proof?`,
+      ta: `தனித்த கணிதம் மற்றும் தர்க்கவியலில் (Discrete Mathematics) "${message}" பற்றி:
+அனைத்து தர்க்க விதிகளும் இரு நிலைகளைக் கொண்டவை: உண்மை (True) அல்லது பொய் (False).
+• இணைப்பு (P ∧ Q - AND): இரண்டும் உண்மையாக இருக்கும்போது மட்டுமே உண்மை.
+• பிரிப்பு (P ∨ Q - OR): ஏதேனும் ஒன்று உண்மையாக இருந்தாலும் உண்மை.
+• நிபந்தனை (P → Q): உண்மை நிபந்தனை பொய்யான முடிவை தரும்போது மட்டுமே பொய் (T → F = F).
+• இருவழி நிபந்தனை (P ↔ Q): இரண்டும் சமமான மதிப்பு கொண்டிருக்க வேண்டும்.
+
+குறிப்பிட்ட உண்மை அட்டவணை (Truth Table) அல்லது வென் வரைபடம் பற்றி மேலும் விளக்கவா?`,
+      hi: `विविक्त गणित (Discrete Mathematics) और तर्कशास्त्र में "${message}" के संदर्भ में:
+प्रत्येक तर्क दो बुनियादी मानों पर निर्भर करता है: सत्य (True) या असत्य (False)।
+• संयोजन (P ∧ Q): केवल तभी सत्य जब दोनों P और Q सत्य हों।
+• वियोजन (P ∨ Q): यदि कोई एक भी सत्य हो तो परिणाम सत्य होता है।
+• निहितार्थ (P → Q): केवल तभी असत्य जब सत्य से असत्य निकले (T → F = F)।
+• द्विशर्त (P ↔ Q): जब P और Q दोनों का मान समान हो।
+
+क्या आप किसी विशेष सत्यता सारणी (Truth Table) या वेन आरेख को समझना चाहते हैं?`,
+      es: `En Matemáticas Discretas y Lógica Proposicional sobre "${message}":
+Cada argumento se reduce a Verdadero (1) o Falso (0).
+• Conjunción (P ∧ Q): Verdadera solo si ambas son Verdaderas.
+• Disyunción (P ∨ Q): Verdadera si al menos una es Verdadera.
+• Implicación (P → Q): Verdadera siempre excepto cuando T → F (falso).
+• Bicondicional (P ↔ Q): Verdadera cuando tienen el mismo valor de verdad.
+¿Te gustaría analizar una tabla de verdad específica o un diagrama de Venn?`,
+      fr: `En Mathématiques Discrètes et Logique concernant "${message}":
+Tout se résume aux valeurs Vrai (1) ou Faux (0).
+• Conjonction (P ∧ Q): Vrai seulement si P et Q sont Vrais.
+• Disjonction (P ∨ Q): Vrai si au moins une variable est Vraie.
+• Implication (P → Q): Vrai sauf dans le cas où Vrai implique Faux.
+• Équivalence (P ↔ Q): Vrai si les deux ont la même valeur.
+Souhaitez-vous explorer une table de vérité ou un graphe particulier?`,
+      te: `డిస్క్రీట్ మ్యాథమెటిక్స్ మరియు లాజిక్ లో "${message}" గురించి:
+ప్రతి తార్కిక సమీకరణం నిజం (True) లేదా అబద్ధం (False) పై ఆధారపడుతుంది.
+• P ∧ Q (AND): రెండూ నిజమైనప్పుడే ఫలితం నిజం.
+• P ∨ Q (OR): ఏదో ఒకటి నిజమైనా ఫలితం నిజం.
+• P → Q: నిజం నుండి అబద్ధం వచ్చినప్పుడు మాత్రమే అబద్ధం (T → F = F).
+• P ↔ Q: రెండూ సమానమైన విలువలను కలిగి ఉన్నప్పుడు నిజం.
+మీరు ఏదైనా నిర్దిష్ట ట్రూత్ టేబుల్ లేదా వెన్ డయాగ్రమ్ గురించి తెలుసుకోవాలనుకుంటున్నారా?`
+    };
+    return { reply: discreteAnswers[language] || discreteAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 3. Physics & Mechanics
+  if (
+    mLower.includes('force') ||
+    mLower.includes('newton') ||
+    mLower.includes('mass') ||
+    mLower.includes('acceleration') ||
+    mLower.includes('gravity') ||
+    mLower.includes('energy') ||
+    mLower.includes('இயற்பியல்') ||
+    mLower.includes('விசை') ||
+    mLower.includes('बल') ||
+    mLower.includes('fuerza')
+  ) {
+    const physicsAnswers: Record<LanguageMode, string> = {
+      en: `Regarding physics and mechanics in "${message}":
+Newton's fundamental laws establish that acceleration is directly proportional to net force and inversely proportional to mass: F = m × a.
+When forces are balanced (ΣF = 0), velocity remains constant. When an unbalanced net force acts, the object accelerates in the direction of the force.
+Energy is strictly conserved (E_total = KE + PE): potential energy transforms into kinetic energy without loss. Which parameter would you like to calculate?`,
+      ta: `இயற்பியல் விதிகளின்படி "${message}" பற்றி:
+நியூட்டனின் இரண்டாம் விதி கூறுகிறது: முடுக்கம் என்பது செலுத்தப்படும் விசைக்கு நேர்விகிதத்திலும், நிறைக்கு எதிர்விகிதத்திலும் இருக்கும் (F = m × a).
+விசைகள் சமநிலையில் இருக்கும்போது (ΣF = 0), பொருள் தனது சீரான இயக்கத்தைத் தொடர்கிறது. சமநிலையற்ற விசை செயல்படும்போது மட்டுமே முடுக்கம் ஏற்படுகிறது!`,
+      hi: `भौतिकी के नियमों के अनुसार "${message}":
+न्यूटन का दूसरा नियम बताता है कि त्वरण, बल के सीधे आनुपातिक और द्रव्यमान के व्युत्क्रमानुपाती होता है (F = m × a)।
+जब बल संतुलित होते हैं (ΣF = 0), तो वेग स्थिर रहता है। असंतुलित बल ही त्वरण उत्पन्न करता है।`,
+      es: `Sobre física y mecánica en "${message}":
+La segunda ley de Newton establece que la aceleración es proporcional a la fuerza e inversamente proporcional a la masa: F = m × a. La energía total siempre se conserva.`,
+      fr: `Concernant la physique dans "${message}":
+La deuxième loi de Newton énonce que F = m × a. L'énergie mécanique totale est strictement conservée entre énergie potentielle et cinétique.`,
+      te: `భౌతిక శాస్త్రంలో "${message}" గురించి:
+న్యూటన్ రెండవ నియమం ప్రకారం త్వరణం అనేది ప్రయోగించిన బలానికి అనులోమానుపాతంలో మరియు ద్రవ్యరాశికి విలోమానుపాతంలో ఉంటుంది (F = m × a). శక్తి ఎల్లప్పుడూ పరిరక్షించబడుతుంది.`
+    };
+    return { reply: physicsAnswers[language] || physicsAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 4. Photosynthesis & Biology
+  if (
+    mLower.includes('plant') ||
+    mLower.includes('leaf') ||
+    mLower.includes('chloroplast') ||
+    mLower.includes('photo') ||
+    mLower.includes('ஒளிச்சேர்க்கை') ||
+    mLower.includes('प्रकाश')
+  ) {
+    const bioAnswers: Record<LanguageMode, string> = {
+      en: `Regarding plant biology in "${message}":
+In photosynthesis, chloroplast thylakoids capture sunlight photons to split water molecules (photolysis), releasing oxygen. The chemical equation is:
+6CO₂ + 6H₂O + Sunlight ➔ C₆H₁₂O₆ (Glucose) + 6O₂ (Oxygen).
+This glucose serves as stored chemical energy, while oxygen sustains all aerobic life on Earth!`,
+      ta: `தாவர உயிரியலில் "${message}" பற்றி:
+ஒளிச்சேர்க்கையில், குளோரோபிளாஸ்ட்கள் சூரிய ஒளியைப் பயன்படுத்தி நீரை பிளந்து ஆக்சிஜனை வெளியிடுகின்றன:
+6CO₂ + 6H₂O + சூரிய ஒளி ➔ C₆H₁₂O₆ (குளுக்கோஸ்) + 6O₂ (ஆக்சிஜன்).`,
+      hi: `पादप जीवविज्ञान में "${message}":
+प्रकाश संश्लेषण में पत्तियां सूर्य के प्रकाश, पानी और CO₂ से ग्लूकोज और ऑक्सीजन बनाती हैं: 6CO₂ + 6H₂O + प्रकाश ➔ C₆H₁₂O₆ + 6O₂।`,
+      es: `En biología sobre "${message}": Las plantas usan clorofila para transformar 6CO₂ + 6H₂O en C₆H₁₂O₆ (glucosa) y 6O₂ (oxígeno).`,
+      fr: `En biologie sur "${message}": La photosynthèse convertit 6CO₂ + 6H₂O en C₆H₁₂O₆ et 6O₂ grâce à l'énergie solaire.`,
+      te: `మొక్కల బయాలజీలో "${message}": కిరణజన్య సంయోగక్రియ ద్వారా సూర్యరశ్మి, నీరు, CO₂ తో గ్లూకోజ్ మరియు ప్రాణవాయువు (ఆక్సిజన్) తయారవుతాయి.`
+    };
+    return { reply: bioAnswers[language] || bioAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 5. General Socratic deduction for any query
+  const contextualResponses: Record<LanguageMode, string> = {
+    en: `Regarding "${message}":
+To master this conceptually in ${topicTitle}:
+1. Identify the foundational inputs and constraints governing the problem.
+2. Trace the step-by-step transformation: what rule or formula determines how inputs evolve?
+3. Verify by testing an edge case (what happens if variables double, or reach zero?).
+
+When you break it down into cause and effect, the solution reveals itself naturally! Would you like to explore a concrete example together?`,
+    ta: `"${message}" பற்றிய விளக்கம்:
+${topicTitle}-ல் இதை ஆழமாகப் புரிந்து கொள்ள:
+1. முதலில் இந்த கேள்வியின் அடிப்படைக் காரணிகளையும் நிபந்தனைகளையும் பிரித்துப் பாருங்கள்.
+2. செயல்முறை விதியைக் கவனியுங்கள்: உள்ளீடுகள் எதன் அடிப்படையில் விளைவாக மாறுகின்றன?
+3. எல்லை நிபந்தனைகளை சோதித்து விடையை உறுதி செய்யுங்கள்.
+இதற்கு ஒரு எளிய உதாரணத்தைப் பார்க்கலாமா?`,
+    hi: `"${message}" के संदर्भ में:
+${topicTitle} में इसे गहराई से समझने के लिए:
+1. सबसे पहले मुख्य इनपुट और सीमाओं की पहचान करें।
+2. कार्यप्रणाली के नियम का पालन करें कि इनपुट कैसे आउटपुट बनता है।
+3. चरम सीमा (edge case) का परीक्षण करके उत्तर की पुष्टि करें।
+क्या हम एक सरल उदाहरण के साथ इसे हल करें?`,
+    es: `Sobre "${message}":
+Para comprenderlo a fondo en ${topicTitle}:
+1. Identifica las variables y condiciones iniciales.
+2. Sigue la regla de transformación paso a paso.
+3. Verifica con un caso límite. ¿Te gustaría ver un ejemplo práctico?`,
+    fr: `Concernant "${message}":
+Pour maîtriser cela dans ${topicTitle}:
+1. Identifiez les paramètres initiaux et contraintes.
+2. Suivez la loi de transformation pas à pas.
+3. Testez un cas limite pour vérifier. Souhaitez-vous un exemple concret?`,
+    te: `"${message}" గురించి:
+${topicTitle} లో దీన్ని అర్థం చేసుకోవడానికి:
+1. ముందుగా ప్రధాన ఇన్‌పుట్‌లు మరియు నిబంధనలను గుర్తించండి.
+2. నియమాల ప్రకారం అవి ఎలా మారుతున్నాయో పరిశీలించండి.
+3. సరిహద్దు విలువలను పరీక్షించి పరిష్కారాన్ని ధృవీకరించండి. ఒక ఉదాహరణతో చూద్దామా?`
+  };
+
+  return {
+    reply: contextualResponses[language] || contextualResponses.en,
+    source: 'socratic_engine'
+  };
 }
 
 export interface GeminiCurriculumOutput {
@@ -736,4 +960,288 @@ export async function analyzePdfAndExtractCurriculum({
     subject: 'Extracted PDF Curriculum',
     language
   });
+}
+
+/**
+ * NATIVE MULTIMODAL PDF ANALYZER VIA GEMINI 1.5 FLASH
+ * Natively passes the PDF Base64 directly to Gemini's inlineData.
+ * Eliminates character decoding corruption and parses full mathematical / scientific symbols.
+ */
+export async function analyzePdfWithGeminiBase64({
+  base64Data,
+  fileName,
+  language = 'en',
+  apiKey = getStoredApiKey()
+}: {
+  base64Data: string;
+  fileName: string;
+  language?: LanguageMode;
+  apiKey?: string;
+}): Promise<GeminiCurriculumOutput> {
+  const cleanBase64 = base64Data
+    .replace(/^data:application\/pdf;base64,/, '')
+    .replace(/^data:.*;base64,/, '')
+    .trim();
+
+  const resolvedKey = apiKey || getStoredApiKey();
+  if (!resolvedKey) {
+    throw new Error('NO_API_KEY');
+  }
+
+  const cleanTitle = fileName
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[-_]/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase());
+
+  const langNames: Record<LanguageMode, string> = {
+    en: 'English',
+    ta: 'Tamil (தமிழ்)',
+    hi: 'Hindi (हिन्दी)',
+    es: 'Spanish (Español)',
+    fr: 'French (Français)',
+    te: 'Telugu (తెలుగు)'
+  };
+  const targetLang = langNames[language] || 'English';
+
+  const prompt = `You are Ms. Emily, an elite educational curriculum synthesizer and university professor.
+Analyze this entire attached PDF document ("${cleanTitle}") with highest academic rigor.
+Read all pages, text, diagrams, formulas, truth tables, graphs, and problems.
+Synthesize a progressive 5-UNIT INTERACTIVE CURRICULUM in ${targetLang}.
+
+Every unit must build from first principles:
+- Unit 1: Foundations & Intuition (Intuitive grounding from scratch, vivid real-world analogy)
+- Unit 2: Core Mechanics & Governing Laws / Equations (Exact mathematical / physical / logical rules)
+- Unit 3: Dynamic Interactions, Constraints & Bottlenecks (Where systems encounter limits)
+- Unit 4: Advanced Scenarios & Diagnostic Edge Cases (Troubleshooting and problem solving)
+- Unit 5: Capstone Synthesis & Comprehensive Mastery (Solving novel, unfamiliar challenges)
+
+FOR THE WHITEBOARD DIAGRAM IN EACH UNIT:
+- If the subject is Discrete Mathematics, Logic, or Computer Science:
+  Set "whiteboard.type" to "discrete_math" and provide:
+  "whiteboard": {
+    "title": "Set Theory / Truth Table / Graph Architecture",
+    "type": "discrete_math",
+    "inputs": ["Set A & Set B", "Truth Values P & Q"],
+    "processor": "Logical Equivalences & Venn Operations",
+    "outputs": ["Union / Intersection / Valid Conclusion"],
+    "data": {
+      "diagramCategory": "truth_table", // or "venn" or "graph"
+      "subtitle": "Propositional Logic & Mathematical Equivalences",
+      "formula": "P ∧ (Q ∨ R) ≡ (P ∧ Q) ∨ (P ∧ R)",
+      "tableHeaders": ["P", "Q", "P ∧ Q", "P ∨ Q", "P → Q"],
+      "tableRows": [
+        ["T", "T", "T", "T", "T"],
+        ["T", "F", "F", "T", "F"],
+        ["F", "T", "F", "T", "T"],
+        ["F", "F", "F", "F", "T"]
+      ]
+    }
+  }
+- If the subject is Physics, Biology, Chemistry, or Engineering: provide rich, subject-tailored inputs, processor, and outputs.
+
+Return strictly valid JSON with this exact schema:
+{
+  "topicTitle": "${cleanTitle}",
+  "badge": "📄 PDF Analyzed Curriculum",
+  "units": [
+    {
+      "title": "Unit Title in ${targetLang}",
+      "coreIdea": "1-2 sentence core idea in ${targetLang}",
+      "explanation": "Spoken, highly encouraging 2-3 paragraph teacher walkthrough in ${targetLang}",
+      "analogy": "Vivid everyday real-world analogy in ${targetLang}",
+      "whyItMatters": "Significance in exams and life in ${targetLang}",
+      "whiteboard": {
+        "title": "Diagram Title",
+        "type": "discrete_math",
+        "inputs": ["Input 1", "Input 2"],
+        "processor": "Governing Rule",
+        "outputs": ["Output 1", "Output 2"],
+        "data": {}
+      },
+      "logicTest": {
+        "question": "Realistic scenario puzzle in ${targetLang}",
+        "options": ["Correct deduction", "Common misconception 1", "Plausible distractor 2", "False distractor 3"],
+        "correctIndex": 0,
+        "explanation": "Logical deduction explanation in ${targetLang}"
+      },
+      "appreciation": "Encouraging praise celebrating deduction in ${targetLang}"
+    }
+  ]
+}`;
+
+  const model = getStoredModel();
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${resolvedKey}`;
+
+  const payload = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inlineData: {
+              mimeType: 'application/pdf',
+              data: cleanBase64
+            }
+          },
+          {
+            text: prompt
+          }
+        ]
+      }
+    ],
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens: 4096
+    }
+  };
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) {
+    throw new Error('Empty response from Gemini Vision API.');
+  }
+
+  let cleaned = text.trim();
+  if (cleaned.startsWith('```json')) {
+    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+  } else if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```\s*/, '').replace(/```\s*$/, '').trim();
+  }
+
+  return JSON.parse(cleaned);
+}
+
+/**
+ * TRANSLATE LESSON CONCEPT ON-THE-FLY WITH GEMINI
+ * Translates title, coreIdea, explanation, analogy, whyItMatters, logic test, and praise
+ * into any requested language (Tamil, Hindi, Spanish, French, Telugu).
+ */
+const translationCache: Record<string, Partial<ConceptStep>> = {};
+
+export async function translateConceptWithGemini({
+  concept,
+  targetLanguage,
+  apiKey = getStoredApiKey()
+}: {
+  concept: ConceptStep;
+  targetLanguage: LanguageMode;
+  apiKey?: string;
+}): Promise<ConceptStep> {
+  if (targetLanguage === 'en') return concept;
+
+  // Check if concept already has native translation
+  if (
+    concept.explanation[targetLanguage] &&
+    concept.explanation[targetLanguage] !== concept.explanation.en
+  ) {
+    return concept;
+  }
+
+  const cacheKey = `${concept.id}_${targetLanguage}`;
+  if (translationCache[cacheKey]) {
+    const cached = translationCache[cacheKey];
+    return {
+      ...concept,
+      title: { ...concept.title, [targetLanguage]: cached.title?.[targetLanguage] || concept.title.en },
+      coreIdea: { ...concept.coreIdea, [targetLanguage]: cached.coreIdea?.[targetLanguage] || concept.coreIdea.en },
+      explanation: { ...concept.explanation, [targetLanguage]: cached.explanation?.[targetLanguage] || concept.explanation.en },
+      analogy: { ...concept.analogy, [targetLanguage]: cached.analogy?.[targetLanguage] || concept.analogy.en },
+      whyItMatters: { ...concept.whyItMatters, [targetLanguage]: cached.whyItMatters?.[targetLanguage] || concept.whyItMatters.en },
+      logicTest: {
+        ...concept.logicTest,
+        question: { ...concept.logicTest.question, [targetLanguage]: cached.logicTest?.question?.[targetLanguage] || concept.logicTest.question.en },
+        options: { ...concept.logicTest.options, [targetLanguage]: cached.logicTest?.options?.[targetLanguage] || concept.logicTest.options.en },
+        explanation: { ...concept.logicTest.explanation, [targetLanguage]: cached.logicTest?.explanation?.[targetLanguage] || concept.logicTest.explanation.en }
+      },
+      appreciation: { ...concept.appreciation, [targetLanguage]: cached.appreciation?.[targetLanguage] || concept.appreciation.en }
+    };
+  }
+
+  const resolvedKey = apiKey || getStoredApiKey();
+  if (!resolvedKey) return concept;
+
+  const langNames: Record<LanguageMode, string> = {
+    en: 'English',
+    ta: 'Tamil (தமிழ்)',
+    hi: 'Hindi (हिन्दी)',
+    es: 'Spanish (Español)',
+    fr: 'French (Français)',
+    te: 'Telugu (తెలుగు)'
+  };
+  const targetLang = langNames[targetLanguage] || 'English';
+
+  try {
+    const prompt = `Translate this entire learning concept accurately and naturally into ${targetLang}.
+Keep a warm, encouraging teacher voice:
+Title: "${concept.title.en}"
+Core Idea: "${concept.coreIdea.en}"
+Explanation: "${concept.explanation.en}"
+Analogy: "${concept.analogy.en}"
+Why It Matters: "${concept.whyItMatters.en}"
+Quiz Question: "${concept.logicTest.question.en}"
+Quiz Options: ${JSON.stringify(concept.logicTest.options.en)}
+Quiz Explanation: "${concept.logicTest.explanation.en}"
+Appreciation Praise: "${concept.appreciation.en}"
+
+Return strictly valid JSON:
+{
+  "title": "translated title",
+  "coreIdea": "translated core concept",
+  "explanation": "translated explanation",
+  "analogy": "translated analogy",
+  "whyItMatters": "translated why it matters",
+  "logicQuestion": "translated quiz question",
+  "logicOptions": ["opt 1", "opt 2", "opt 3", "opt 4"],
+  "logicExplanation": "translated quiz explanation",
+  "appreciation": "translated praise"
+}`;
+
+    const raw = await askGeminiTutor({
+      prompt,
+      language: targetLanguage,
+      apiKey: resolvedKey
+    });
+
+    let cleaned = raw.trim();
+    if (cleaned.startsWith('```json')) {
+      cleaned = cleaned.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+    } else if (cleaned.startsWith('```')) {
+      cleaned = cleaned.replace(/^```\s*/, '').replace(/```\s*$/, '').trim();
+    }
+
+    const parsed = JSON.parse(cleaned);
+
+    const updated: ConceptStep = {
+      ...concept,
+      title: { ...concept.title, [targetLanguage]: parsed.title || concept.title.en },
+      coreIdea: { ...concept.coreIdea, [targetLanguage]: parsed.coreIdea || concept.coreIdea.en },
+      explanation: { ...concept.explanation, [targetLanguage]: parsed.explanation || concept.explanation.en },
+      analogy: { ...concept.analogy, [targetLanguage]: parsed.analogy || concept.analogy.en },
+      whyItMatters: { ...concept.whyItMatters, [targetLanguage]: parsed.whyItMatters || concept.whyItMatters.en },
+      logicTest: {
+        ...concept.logicTest,
+        question: { ...concept.logicTest.question, [targetLanguage]: parsed.logicQuestion || concept.logicTest.question.en },
+        options: { ...concept.logicTest.options, [targetLanguage]: parsed.logicOptions || concept.logicTest.options.en },
+        explanation: { ...concept.logicTest.explanation, [targetLanguage]: parsed.logicExplanation || concept.logicTest.explanation.en }
+      },
+      appreciation: { ...concept.appreciation, [targetLanguage]: parsed.appreciation || concept.appreciation.en }
+    };
+
+    translationCache[cacheKey] = updated;
+    return updated;
+  } catch (err) {
+    console.warn(`Translation to ${targetLanguage} failed:`, err);
+    return concept;
+  }
 }

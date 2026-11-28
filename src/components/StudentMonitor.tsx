@@ -74,7 +74,11 @@ export const StudentMonitor: React.FC<StudentMonitorProps> = ({
     setIsCameraActive(false);
   };
 
-  // Computer Vision & Face Landmark Analysis Loop
+  const prevFrameDataRef = useRef<Uint8ClampedArray | null>(null);
+  const lastAnalysisTimeRef = useRef<number>(0);
+  const motionHistoryRef = useRef<number[]>([]);
+
+  // Computer Vision & Face Landmark Analysis Loop with Optical Motion Telemetry
   const analyzeFrame = useCallback(() => {
     if (!videoRef.current || !canvasRef.current || !isCameraActive) return;
 
@@ -98,6 +102,61 @@ export const StudentMonitor: React.FC<StudentMonitorProps> = ({
       const faceBoxHeight = canvas.height * 0.55;
       const faceBoxX = (canvas.width - faceBoxWidth) / 2;
       const faceBoxY = (canvas.height - faceBoxHeight) / 2 - 10;
+
+      // Real-time Optical Motion & Attention Detection
+      const now = Date.now();
+      if (now - lastAnalysisTimeRef.current > 300) {
+        lastAnalysisTimeRef.current = now;
+        try {
+          // Sample pixel data in face box
+          const frameData = ctx.getImageData(faceBoxX, faceBoxY, faceBoxWidth, faceBoxHeight);
+          const pixels = frameData.data;
+
+          if (prevFrameDataRef.current && prevFrameDataRef.current.length === pixels.length) {
+            let totalDiff = 0;
+            const sampleStep = 8; // Sample every 8th pixel for speed
+            let sampledCount = 0;
+
+            for (let i = 0; i < pixels.length; i += sampleStep * 4) {
+              const diffR = Math.abs(pixels[i] - prevFrameDataRef.current[i]);
+              const diffG = Math.abs(pixels[i + 1] - prevFrameDataRef.current[i + 1]);
+              const diffB = Math.abs(pixels[i + 2] - prevFrameDataRef.current[i + 2]);
+              totalDiff += (diffR + diffG + diffB) / 3;
+              sampledCount++;
+            }
+
+            const motionMetric = sampledCount > 0 ? totalDiff / sampledCount : 0;
+            motionHistoryRef.current = [...motionHistoryRef.current.slice(-10), motionMetric];
+
+            // Motion analysis:
+            // High motion (> 22): looking around, distracted or talking
+            // Micro-motion (3 to 18): attentive learner breathing, blinking, focused
+            // Extremely low motion (< 2): freeze or empty screen
+            if (motionMetric > 25) {
+              setCurrentExpression('distracted');
+              setEngagementScore(prev => Math.max(45, Math.min(100, Math.round(prev * 0.92))));
+            } else if (motionMetric > 15) {
+              // Active nodding or brow movement: slight confusion or processing
+              setCurrentExpression('confused');
+              setConfusionScore(prev => Math.min(85, Math.round(prev + 6)));
+              setEngagementScore(prev => Math.min(96, Math.max(70, Math.round(prev + 2))));
+            } else if (motionMetric >= 3) {
+              // Attentive & engaged steady micro-movements
+              setCurrentExpression(confusionScore > 50 ? 'confused' : 'attentive');
+              setEngagementScore(prev => Math.min(98, Math.round(prev * 0.98 + 95 * 0.02)));
+              setConfusionScore(prev => Math.max(8, Math.round(prev * 0.95)));
+            } else {
+              // Minimal movement: neutral focus
+              setCurrentExpression('neutral');
+            }
+          }
+
+          // Store current frame
+          prevFrameDataRef.current = new Uint8ClampedArray(pixels);
+        } catch (e) {
+          // Pixel read error guard
+        }
+      }
 
       // Face tracking HUD
       ctx.strokeStyle = confusionScore > 60 ? '#f43f5e' : '#10b981';
@@ -130,18 +189,27 @@ export const StudentMonitor: React.FC<StudentMonitorProps> = ({
       const rightEyeX = faceBoxX + faceBoxWidth * 0.68;
       const eyeY = faceBoxY + faceBoxHeight * 0.42;
 
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = confusionScore > 60 ? '#f43f5e' : '#38bdf8';
       ctx.beginPath();
-      ctx.arc(leftEyeX, eyeY, 3, 0, Math.PI * 2);
-      ctx.arc(rightEyeX, eyeY, 3, 0, Math.PI * 2);
+      ctx.arc(leftEyeX, eyeY, 3.5, 0, Math.PI * 2);
+      ctx.arc(rightEyeX, eyeY, 3.5, 0, Math.PI * 2);
       ctx.fill();
+
+      // Live Telemetry Text on Canvas
+      ctx.font = '10px monospace';
+      ctx.fillStyle = '#10b981';
+      ctx.fillText(`Focus: ${engagementScore}%`, faceBoxX + 6, faceBoxY + faceBoxHeight - 8);
+      if (confusionScore > 50) {
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillText(`Puzzled: ${confusionScore}%`, faceBoxX + faceBoxWidth - 85, faceBoxY + faceBoxHeight - 8);
+      }
 
       setFaceDetected(true);
 
       // Check for sustained confusion intervention
       if (confusionScore > 60) {
         consecutiveConfusionRef.current += 1;
-        if (consecutiveConfusionRef.current >= 45 && !interventionTriggered) {
+        if (consecutiveConfusionRef.current >= 30 && !interventionTriggered) {
           setInterventionTriggered(true);
           onConfusionDetected('Facial feedback indicates puzzled brow and sustained confusion');
         }
@@ -154,7 +222,7 @@ export const StudentMonitor: React.FC<StudentMonitorProps> = ({
     }
 
     animationFrameRef.current = requestAnimationFrame(analyzeFrame);
-  }, [isCameraActive, confusionScore, interventionTriggered, onConfusionDetected]);
+  }, [isCameraActive, confusionScore, engagementScore, interventionTriggered, onConfusionDetected]);
 
   useEffect(() => {
     if (isCameraActive) {

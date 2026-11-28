@@ -41,7 +41,7 @@ export interface StudentFaceMonitoringState {
 
 export interface WhiteboardStep {
   title: string;
-  type: 'diagram' | 'flowchart' | 'formula' | 'code_block' | 'concept_map';
+  type: 'diagram' | 'flowchart' | 'formula' | 'code_block' | 'concept_map' | 'discrete_math' | 'venn' | 'truth_table' | 'graph';
   data: any;
 }
 

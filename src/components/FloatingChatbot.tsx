@@ -25,6 +25,7 @@ interface FloatingChatbotProps {
   isDarkMode: boolean;
   studentName: string;
   onDoubtResolved?: () => void;
+  onOpenApiKeySettings?: () => void;
 }
 
 export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
@@ -34,7 +35,8 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
   currentConceptTitle,
   isDarkMode,
   studentName,
-  onDoubtResolved
+  onDoubtResolved,
+  onOpenApiKeySettings
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [inputText, setInputText] = useState('');
@@ -286,8 +288,21 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
               </div>
             </div>
 
-            {/* Language Selector in Chat Header */}
-            <div className="flex items-center gap-2">
+            {/* Language Selector & Gemini Key in Chat Header */}
+            <div className="flex items-center gap-1.5">
+              {onOpenApiKeySettings && (
+                <button
+                  onClick={onOpenApiKeySettings}
+                  className={`px-2 py-1 rounded-xl text-[10px] font-bold border transition-all ${
+                    hasConfiguredApiKey()
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                      : 'bg-amber-500/15 border-amber-500/30 text-amber-600 dark:text-amber-400 animate-pulse'
+                  }`}
+                  title="Configure Google Gemini API Key"
+                >
+                  {hasConfiguredApiKey() ? '🟢 Gemini' : '🔑 Key'}
+                </button>
+              )}
               <div className={`flex items-center gap-1 border rounded-xl px-2 py-1 text-[11px] ${
                 isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
               }`}>
