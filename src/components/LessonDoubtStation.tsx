@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { LanguageMode } from '../types';
 import { speechEngine } from '../utils/speech';
-import { askGeminiDoubt, hasConfiguredApiKey, DoubtResolutionResult } from '../utils/gemini';
+import { askGeminiDoubt, DoubtResolutionResult } from '../utils/gemini';
 
 export interface AskedDoubtItem {
   id: string;
@@ -52,7 +52,6 @@ export const LessonDoubtStation: React.FC<LessonDoubtStationProps> = ({
   const [activeDoubt, setActiveDoubt] = useState<AskedDoubtItem | null>(null);
   const [doubtsHistory, setDoubtsHistory] = useState<AskedDoubtItem[]>([]);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(hasConfiguredApiKey());
 
   // Listen to speech engine talking state
   useEffect(() => {
@@ -62,11 +61,6 @@ export const LessonDoubtStation: React.FC<LessonDoubtStationProps> = ({
       }
     });
     return unsub;
-  }, []);
-
-  // Update API key status
-  useEffect(() => {
-    setHasApiKey(hasConfiguredApiKey());
   }, []);
 
   const localizedStrings: Record<

@@ -12,15 +12,26 @@ export interface GeminiConfig {
 const STORAGE_KEY_API_KEY = 'edumate_gemini_api_key';
 const STORAGE_KEY_MODEL = 'edumate_gemini_model';
 
+declare const __GEMINI_API_KEY__: string | undefined;
+
 export const getStoredApiKey = (): string => {
+  let defineKey = '';
+  try {
+    if (typeof __GEMINI_API_KEY__ !== 'undefined' && __GEMINI_API_KEY__) {
+      defineKey = __GEMINI_API_KEY__;
+    }
+  } catch (e) {}
+
   return (
-    localStorage.getItem(STORAGE_KEY_API_KEY)?.trim() ||
-    sessionStorage.getItem(STORAGE_KEY_API_KEY)?.trim() ||
+    defineKey.trim() ||
     (import.meta as any).env?.VITE_GEMINI_API_KEY?.trim() ||
     (import.meta as any).env?.GEMINI_API_KEY?.trim() ||
+    (import.meta as any).env?.GOOGLE_API_KEY?.trim() ||
     (window as any)?.__ENV__?.VITE_GEMINI_API_KEY?.trim() ||
     (window as any)?.__ENV__?.GEMINI_API_KEY?.trim() ||
     (window as any)?.__GEMINI_API_KEY__?.trim() ||
+    localStorage.getItem(STORAGE_KEY_API_KEY)?.trim() ||
+    sessionStorage.getItem(STORAGE_KEY_API_KEY)?.trim() ||
     HARDCODED_GEMINI_API_KEY.trim() ||
     ''
   );
@@ -100,7 +111,14 @@ export async function askGeminiTutor({
   }
 
   const preferredModel = getStoredModel();
-  const candidateModels = Array.from(new Set([preferredModel, 'gemini-1.5-flash', 'gemini-1.5-flash-latest', 'gemini-2.0-flash', 'gemini-1.5-pro']));
+  const candidateModels = Array.from(new Set([
+    preferredModel,
+    'gemini-1.5-flash',
+    'gemini-1.5-flash-latest',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-exp',
+    'gemini-1.5-pro'
+  ]));
 
   const langDirective =
     language === 'ta'
@@ -124,56 +142,53 @@ Guidelines:
 4. Keep explanations concise, conversational, and engaging (2-3 brief paragraphs max).
 5. Conclude with a quick friendly check question to verify comprehension.`;
 
-  const payload = {
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: prompt }]
-      }
-    ],
-    systemInstruction: {
-      parts: [{ text: systemInstruction || defaultSystem }]
-    },
-    generationConfig: {
-      temperature: 0.7,
-      topK: 40,
-      topP: 0.95,
-      maxOutputTokens: 1024
-    }
-  };
+  const sysText = systemInstruction || defaultSystem;
 
   let lastError = '';
   for (const model of candidateModels) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${resolvedKey}`;
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const msg = errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`;
-        lastError = msg;
-        // If not found (404), try next model
-        if (response.status === 404) continue;
-        throw new Error(msg);
+    // Attempt with systemInstruction first; if rejected with 400, retry with unified prompt
+    const payloads = [
+      {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        systemInstruction: { parts: [{ text: sysText }] },
+        generationConfig: { temperature: 0.7, topK: 40, topP: 0.95, maxOutputTokens: 1024 }
+      },
+      {
+        contents: [{ role: 'user', parts: [{ text: `${sysText}\n\nStudent Message:\n${prompt}` }] }],
+        generationConfig: { temperature: 0.7, topK: 40, topP: 0.95, maxOutputTokens: 1024 }
       }
+    ];
 
-      const data = await response.json();
-      const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    for (const bodyObj of payloads) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${resolvedKey}`;
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyObj)
+        });
 
-      if (!generatedText) {
-        throw new Error('Received empty response from Gemini API.');
-      }
-
-      return generatedText;
-    } catch (err: any) {
-      lastError = err.message || 'Gemini request error';
-      // If error is 404, loop will try next model
-      if (!err.message?.includes('404')) {
-        throw err;
+        if (response.ok) {
+          const data = await response.json();
+          const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (generatedText) {
+            return generatedText;
+          }
+        } else {
+          const errorData = await response.json().catch(() => ({}));
+          const msg = errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`;
+          lastError = msg;
+          // If 400, try second payload in loop
+          if (response.status === 400 && bodyObj === payloads[0]) {
+            continue;
+          }
+          // If 404, try next model
+          if (response.status === 404) {
+            break;
+          }
+        }
+      } catch (err: any) {
+        lastError = err.message || 'Gemini request error';
       }
     }
   }
@@ -347,36 +362,233 @@ Instructions:
 
       return { reply, source: 'gemini_api' };
     } catch (err: any) {
-      console.warn('Gemini chat API call failed, falling back to intelligent domain engine:', err);
-      // If error is authentication/quota error, inform user transparently
-      const isAuthError = err.message?.includes('API_KEY_INVALID') || err.message?.includes('403') || err.message?.includes('400');
-      if (isAuthError) {
-        return {
-          reply: `⚠️ Notice: Your Gemini API Key could not be authenticated (${err.message || 'invalid key'}). Please click "Connect Key" in the top bar to verify or update your key. Meanwhile, I will answer using our built-in STEM engine:\n\nRegarding "${message}": In ${topicTitle}, every principle builds logically from first principles. For example, inputs directly transform through deterministic governing laws into predictable outputs. What specific mechanism would you like to break down?`,
-          source: 'socratic_engine'
-        };
-      }
+      console.warn('Gemini chat API call failed, falling back to intelligent conversational tutor engine:', err);
     }
   }
 
-  // Universal Domain Socratic response when offline
-  const mLower = message.toLowerCase();
-  let universalReply = '';
+  // Universal Conversational & Socratic Tutoring Engine
+  const mLower = message.toLowerCase().trim();
 
-  // 1. Greetings
-  if (mLower.includes('hello') || mLower.includes('hi') || mLower.includes('hey') || mLower.includes('வணக்கம்') || mLower.includes('नमस्ते') || mLower.includes('hola') || mLower.includes('bonjour') || mLower.includes('హలో')) {
+  // 1. Identity & Name ("what is your name", "who are you")
+  if (
+    mLower.includes('name') ||
+    mLower.includes('who are you') ||
+    mLower.includes('who r u') ||
+    mLower.includes('what are you') ||
+    mLower.includes('who made you') ||
+    mLower.includes('who created you') ||
+    mLower.includes('tell me about yourself') ||
+    mLower.includes('what is your identity') ||
+    mLower.includes('பெயர்') ||
+    mLower.includes('யார் நீ') ||
+    mLower.includes('நீ யார்') ||
+    mLower.includes('உன் பெயர்') ||
+    mLower.includes('नाम क्या') ||
+    mLower.includes('तुम कौन') ||
+    mLower.includes('आप कौन') ||
+    mLower.includes('तुम्हारा नाम') ||
+    mLower.includes('cómo te llamas') ||
+    mLower.includes('quién eres') ||
+    mLower.includes('qui es-tu') ||
+    mLower.includes('ton nom') ||
+    mLower.includes('పేరు ఏమిటి') ||
+    mLower.includes('నువ్వు ఎవరు')
+  ) {
+    const identityAnswers: Record<LanguageMode, string> = {
+      en: `My name is Ms. Emily! 🎓 I am your 24/7 personal AI tutor and study companion at EduMate AI.
+
+I am here to help you master any subject—from Discrete Mathematics, Propositional Logic, Calculus, and Physics, to Biology, Computer Science, and Languages. I love breaking down tricky questions with simple analogies, diagrams, and step-by-step guidance.
+
+What would you like to explore or solve together today?`,
+      ta: `என் பெயர் ஆசிரியை எமிலி! 🎓 நான் EduMate AI-ல் உங்கள் 24/7 தனிப்பட்ட வழிகாட்டி மற்றும் AI ஆசிரியர்.
+
+தனித்த கணிதம் (Discrete Math), தர்க்கவியல் (Logic), இயற்பியல், உயிரியல், கணினி நிரலாக்கம் (Coding) அல்லது மொழி என எந்த ஒரு கடினமான பாடத்தையும் எளிய நிஜ வாழ்க்கை உதாரணங்களுடன் உங்களுக்குக் கற்பிக்க நான் எப்போதும் தயாராக உள்ளேன்!
+
+இன்று நாம் எதைப் பற்றி படிக்கலாம்? உங்கள் சந்தேகங்களை தாராளமாகக் கேளுங்கள்!`,
+      hi: `मेरा नाम सुश्री एमिली है! 🎓 मैं EduMate AI पर आपकी 24/7 व्यक्तिगत AI शिक्षिका और मार्गदर्शक हूँ।
+
+डिस्क्रीट मैथमेटिक्स, तर्कशास्त्र, भौतिकी, जीवविज्ञान, कोडिंग या परीक्षा की तैयारी—किसी भी कठिन विषय को सरल उदाहरणों के साथ समझाने के लिए मैं हमेशा यहाँ हूँ।
+
+आज आप क्या सीखना या हल करना चाहते हैं? बेझिझक पूछें!`,
+      es: `¡Mi nombre es Sra. Emily! 🎓 Soy tu tutora personal de IA 24/7 y compañera de estudio en EduMate AI.
+
+Estoy aquí para ayudarte a dominar cualquier materia: Matemáticas Discretas, Lógica, Física, Biología, Programación o Idiomas con explicaciones claras y analogías cotidianas. ¿Qué te gustaría aprender hoy?`,
+      fr: `Je m'appelle Mme Emily ! 🎓 Je suis votre tutrice personnelle d'IA 24h/24 et 7j/7 sur EduMate AI.
+
+Je suis là pour vous aider à maîtriser n'importe quelle matière : Mathématiques, Logique, Physique, Biologie, Programmation ou Langues avec des analogies simples et vivantes. Que souhaitez-vous explorer aujourd'hui ?`,
+      te: `నా పేరు టీచర్ ఎమిలీ! 🎓 నేను EduMate AI లో మీ 24/7 వ్యక్తిగత AI ట్యూటర్‌ని.
+
+గణితం, లాజిక్, ఫిజిక్స్, బయాలజీ, కోడింగ్ లేదా ఏదైనా క్లిష్టమైన కాన్సెప్ట్‌ను సులభమైన ఉదాహరణలతో మీకు అర్థమయ్యేలా చెప్పడానికి నేను ఇక్కడ ఉన్నాను. ఈరోజు మీరు ఏమి నేర్చుకోవాలనుకుంటున్నారు?`
+    };
+    return { reply: identityAnswers[language] || identityAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 2. Greetings
+  if (
+    mLower.startsWith('hi') ||
+    mLower.startsWith('hello') ||
+    mLower.startsWith('hey') ||
+    mLower.includes('good morning') ||
+    mLower.includes('good afternoon') ||
+    mLower.includes('good evening') ||
+    mLower.includes('வணக்கம்') ||
+    mLower.includes('नमस्ते') ||
+    mLower.includes('hola') ||
+    mLower.includes('bonjour') ||
+    mLower.includes('హలో') ||
+    mLower.includes('నమస్కారం')
+  ) {
     const greetings: Record<LanguageMode, string> = {
-      en: `Hello ${studentName}! I am Ms. Emily, your personal AI tutor. Ask me anything on Discrete Mathematics, Physics, Logic, Calculus, Python, Biology, or study strategies! What topic are we tackling today?`,
-      ta: `வணக்கம் ${studentName}! நான் உங்கள் ஆசிரியை எமிலி. தனித்த கணிதம் (Discrete Math), இயற்பியல், வேதியியல், கணினி அல்லது எந்த ஒரு பாடத்தைப் பற்றியும் என்னிடம் கேட்கலாம்! இன்று எதைப் பற்றி கற்க விரும்புகிறீர்கள்?`,
-      hi: `नमस्ते ${studentName}! मैं आपकी अध्यापिका सुश्री एमिली हूँ। डिस्क्रीट मैथमेटिक्स, भौतिकी, कोडिंग, या किसी भी विषय पर आपका सवाल पूछें! आज आप क्या सीखना चाहते हैं?`,
-      es: `¡Hola ${studentName}! Soy tu tutora personal Emily. ¡Pregúntame sobre Matemáticas Discretas, Física, Algoritmos, Química o cualquier duda que tengas! ¿Qué exploramos hoy?`,
-      fr: `Bonjour ${studentName}! Je suis Mme Emily, votre tutrice IA. Posez-moi vos questions en Mathématiques Discrètes, Physique, Informatique ou Biologie! Que souhaitons-nous explorer?`,
-      te: `నమస్కారం ${studentName}! నేను మీ టీచర్ ఎమిలీని. డిస్క్రీట్ మ్యాథ్స్, ఫిజిక్స్, కోడింగ్ లేదా మీ పరీక్షల సన్నద్ధతపై ఏదైనా అడగండి! ఈరోజు ఏమి నేర్చుకుందాం?`
+      en: `Hello ${studentName}! 🌟 I am Ms. Emily, your personal AI tutor. Ask me anything on Discrete Mathematics, Physics, Logic, Calculus, Python, Biology, or study strategies! What would you like to tackle today?`,
+      ta: `வணக்கம் ${studentName}! 🌟 நான் உங்கள் ஆசிரியை எமிலி. தனித்த கணிதம் (Discrete Math), இயற்பியல், வேதியியல், கணினி அல்லது எந்த ஒரு பாடத்தைப் பற்றியும் என்னிடம் கேட்கலாம்! இன்று எதைப் பற்றி கற்க விரும்புகிறீர்கள்?`,
+      hi: `नमस्ते ${studentName}! 🌟 मैं आपकी अध्यापिका सुश्री एमिली हूँ। डिस्क्रीट मैथमेटिक्स, भौतिकी, कोडिंग, या किसी भी विषय पर आपका सवाल पूछें! आज आप क्या सीखना चाहते हैं?`,
+      es: `¡Hola ${studentName}! 🌟 Soy tu tutora personal Emily. ¡Pregúntame sobre Matemáticas Discretas, Física, Algoritmos, Química o cualquier duda que tengas! ¿Qué exploramos hoy?`,
+      fr: `Bonjour ${studentName}! 🌟 Je suis Mme Emily, votre tutrice IA. Posez-moi vos questions en Mathématiques Discrètes, Physique, Informatique ou Biologie! Que souhaitons-nous explorer?`,
+      te: `నమస్కారం ${studentName}! 🌟 నేను మీ టీచర్ ఎమిలీని. డిస్క్రీట్ మ్యాథ్స్, ఫిజిక్స్, కోడింగ్ లేదా మీ పరీక్షల సన్నద్ధతపై ఏదైనా అడగండి! ఈరోజు ఏమి నేర్చుకుందాం?`
     };
     return { reply: greetings[language] || greetings.en, source: 'socratic_engine' };
   }
 
-  // 2. Discrete Mathematics & Logic
+  // 3. Status / Well-being ("how are you")
+  if (
+    mLower.includes('how are you') ||
+    mLower.includes('how r u') ||
+    mLower.includes('how do you do') ||
+    mLower.includes('how are you doing') ||
+    mLower.includes('how are u') ||
+    mLower.includes("what's up") ||
+    mLower.includes('whats up') ||
+    mLower.includes('எப்படி இருக்கிறீர்கள்') ||
+    mLower.includes('எப்படி இருக்கீங்க') ||
+    mLower.includes('आप कैसे') ||
+    mLower.includes('कैसी हो') ||
+    mLower.includes('cómo estás') ||
+    mLower.includes('comment vas-tu') ||
+    mLower.includes('ఎలా ఉన్నావు')
+  ) {
+    const statusAnswers: Record<LanguageMode, string> = {
+      en: `I'm doing wonderful, ${studentName}! 🌟 Thank you for asking. I'm energized and excited to help you conquer your learning goals today. How are your studies going?`,
+      ta: `நான் மிக நலமாக, உற்சாகமாக இருக்கிறேன் ${studentName}! 🌟 கேட்டதற்கு மிக்க நன்றி. உங்களுக்குப் பிடித்த பாடங்களை எளிதாகக் கற்றுத்தர ஆவலாக உள்ளேன். உங்கள் படிப்பு எவ்வாறு செல்கிறது?`,
+      hi: `मैं बहुत अच्छी हूँ, ${studentName}! 🌟 पूछने के लिए धन्यवाद। आपके साथ नए विषय सीखने और आपकी मदद करने के लिए पूरी तरह तैयार हूँ। आपकी पढ़ाई कैसी चल रही है?`,
+      es: `¡Estoy genial y con mucha energía, ${studentName}! 🌟 Gracias por preguntar. Lista para resolver cualquier duda que tengas. ¿Cómo van tus estudios hoy?`,
+      fr: `Je vais très bien, merci beaucoup ${studentName} ! 🌟 Prête à explorer de nouveaux concepts passionnants avec vous. Comment se passent vos révisions ?`,
+      te: `నేను చాలా బాగున్నాను, ధన్యవాదాలు ${studentName}! 🌟 మీతో కలిసి కొత్త విషయాలు నేర్చుకోవడానికి ఎంతో ఉత్సాహంగా ఉన్నాను. మీ చదువు ఎలా సాగుతోంది?`
+    };
+    return { reply: statusAnswers[language] || statusAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 4. Capabilities / Help ("what can you do")
+  if (
+    mLower.includes('what can you do') ||
+    mLower.includes('what can u do') ||
+    mLower.includes('how can you help') ||
+    mLower.includes('what do you know') ||
+    mLower.includes('what are your features') ||
+    mLower.includes('help me') ||
+    mLower.includes('என்ன செய்ய முடியும்') ||
+    mLower.includes('உங்களால் என்ன முடியும்') ||
+    mLower.includes('आप क्या कर सकती') ||
+    mLower.includes('मेरी मदद') ||
+    mLower.includes('qué puedes hacer') ||
+    mLower.includes('que peux-tu faire') ||
+    mLower.includes('ఏమి చేయగలవు')
+  ) {
+    const capabilityAnswers: Record<LanguageMode, string> = {
+      en: `Here is everything I can do for you as your AI Tutor, ${studentName}:
+1. 💡 **Explain Any Concept**: Ask me questions in Math, Discrete Math, Physics, Chemistry, Biology, Computer Science, or Languages.
+2. 🔄 **Step-by-Step Problem Solving**: I break problems down into intuitive logic with real-world analogies.
+3. 🗣️ **Multilingual Tutoring**: We can learn in English, Tamil (தமிழ்), Hindi (हिन्दी), Spanish, French, or Telugu!
+4. 🎙️ **Voice Read-Aloud & Speech Input**: Speak your questions or listen to explanations aloud.
+5. 📝 **Exam Prep & Logic Quizzes**: Ask me to quiz you or create practice questions to test your mastery.
+
+Try asking me a question or paste a problem you're stuck on!`,
+      ta: `ஒரு ஆசிரியையாக நான் உங்களுக்குச் செய்யக்கூடியவை இதோ, ${studentName}:
+1. 💡 **எந்தவொரு பாடத்தையும் விளக்குதல்**: கணிதம், தனித்த கணிதம், இயற்பியல், உயிரியல், கணினி அறிவியல் என எதையும் கேளுங்கள்.
+2. 🔄 **படிப்படியான தீர்வுகள்**: நடைமுறை வாழ்க்கையின் எளிய உதாரணங்களுடன் விளக்குவேன்.
+3. 🗣️ **பன்மொழி ஆதரவு**: தமிழ், ஆங்கிலம், இந்தி, தெலுங்கு, ஸ்பானிஷ், பிரெஞ்சு மொழிகளில் உரையாடலாம்!
+4. 🎙️ **குரல் வாசிப்பு**: பதில்களைக் கேட்கலாம், மைக் மூலம் பேசிக் கேட்கலாம்.
+5. 📝 **தேர்வுப் பயிற்சிகள்**: பயிற்சி வினாக்களை என்னிடம் கேட்டு விடையளிக்கலாம்.
+
+உங்களுக்குத் தேவையான எந்த ஒரு சந்தேகத்தையும் உடனே கேளுங்கள்!`,
+      hi: `आपकी AI शिक्षिका के रूप में मैं आपके लिए ये सब कर सकती हूँ, ${studentName}:
+1. 💡 **किसी भी विषय की व्याख्या**: गणित, डिस्क्रीट मैथमेटिक्स, भौतिकी, कोडिंग या विज्ञान से जुड़े सवाल।
+2. 🔄 **चरण-दर-चरण समाधान**: सरल दैनिक उदाहरणों और सूत्रों के साथ समझना।
+3. 🗣️ **बहुभाषी शिक्षण**: हिन्दी, अंग्रेजी, तमिल, तेलुगु, स्पेनिश या फ्रेंच में बातचीत।
+4. 🎙️ **आवाज़ में सुनना व बोलना**: अपनी आवाज़ से सवाल पूछें और उत्तर सुनें।
+5. 📝 **क्विज़ और अभ्यास**: परीक्षा की तैयारी के लिए अभ्यास प्रश्न।
+
+कोई भी प्रश्न पूछें, मैं तुरंत आपकी सहायता करूँगी!`,
+      es: `Esto es todo lo que puedo hacer por ti, ${studentName}:
+1. 💡 **Explicar cualquier concepto**: Matemáticas, Lógica, Física, Biología, Código o Idiomas.
+2. 🔄 **Resolución paso a paso**: Con analogías claras y directas.
+3. 🗣️ **Multilingüe**: Inglés, Español, Francés, Tamil, Hindi, Telugu.
+4. 🎙️ **Voz y dictado**: Puedes hablarme o escuchar mis explicaciones.
+5. 📝 **Preparación para exámenes**: Cuestionarios interactivos.
+
+¡Hazme una pregunta o pídeme que te explique cualquier problema!`,
+      fr: `Voici ce que je peux faire pour vous, ${studentName} :
+1. 💡 **Expliquer tout sujet** : Maths, Logique, Physique, Biologie, Programmation.
+2. 🔄 **Résolution pas à pas** : Grâce à des analogies intuitives.
+3. 🗣️ **Multilingue** : Français, Anglais, Espagnol, Tamil, Hindi, Telugu.
+4. 🎙️ **Lecture vocale** : Écoutez les explications à voix haute.
+5. 📝 **Préparation d'examens** : Quiz et tests de révision.
+
+Posez-moi votre question ou soumettez-moi un exercice !`,
+      te: `మీ వ్యక్తిగత AI ట్యూటర్‌గా నేను మీ కోసం చేయగలిగినవి, ${studentName}:
+1. 💡 **ఏ కాన్సెప్ట్‌నైనా వివరించడం**: మ్యాథ్స్, లాజిక్, ఫిజిక్స్, బయాలజీ లేదా కోడింగ్.
+2. 🔄 **దశలవారీగా పరిష్కారం**: సులభమైన రోజువారీ ఉదాహరణలతో వివరణ.
+3. 🗣️ **బహుళ భాషలు**: తెలుగు, ఇంగ్లీష్, హిందీ, తమిళం మొదలైనవి.
+4. 🎙️ **వాయిస్ సపోర్ట్**: ప్రశ్నలు అడగడానికి మరియు సమాధానాలు వినడానికి.
+5. 📝 **పరీక్షల సన్నద్ధత**: ప్రాక్టీస్ ప్రశ్నలు మరియు క్విజ్‌లు.
+
+మీకున్న సందేహాన్ని వెంటనే ఇక్కడ టైప్ చేయండి!`
+    };
+    return { reply: capabilityAnswers[language] || capabilityAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 5. Gratitude & Goodbyes
+  if (
+    mLower.includes('thank') ||
+    mLower.includes('thx') ||
+    mLower.includes('நன்றி') ||
+    mLower.includes('धन्यवाद') ||
+    mLower.includes('gracias') ||
+    mLower.includes('merci') ||
+    mLower.includes('ధన్యవాదాలు')
+  ) {
+    const thanksAnswers: Record<LanguageMode, string> = {
+      en: `You're very welcome, ${studentName}! 🌟 It is an absolute pleasure helping you learn. What would you like to explore next?`,
+      ta: `மிக்க மகிழ்ச்சி ${studentName}! 🌟 உங்களுடன் இணைந்து கற்பதில் பெருமகிழ்ச்சி. அடுத்ததாக என்ன தலைப்பைப் பற்றி பார்க்கலாம்?`,
+      hi: `आपका बहुत-बहुत स्वागत है, ${studentName}! 🌟 आपकी मदद करके मुझे बहुत खुशी हुई। आगे क्या समझना चाहेंगे?`,
+      es: `¡De nada, ${studentName}! 🌟 Ha sido un placer. ¿Qué otro tema te gustaría explorar ahora?`,
+      fr: `Je vous en prie, ${studentName} ! 🌟 C'est toujours un plaisir d'apprendre ensemble. Que souhaitons-nous voir ensuite ?`,
+      te: `చాలా సంతోషం, ${studentName}! 🌟 మీకు సహాయం చేయడం నాకు చాలా ఆనందంగా ఉంది. తరువాత ఏ అంశాన్ని చూద్దాం?`
+    };
+    return { reply: thanksAnswers[language] || thanksAnswers.en, source: 'socratic_engine' };
+  }
+
+  if (
+    mLower.includes('bye') ||
+    mLower.includes('goodbye') ||
+    mLower.includes('see you') ||
+    mLower.includes('வரட்டா') ||
+    mLower.includes('अलविदा') ||
+    mLower.includes('adiós') ||
+    mLower.includes('au revoir') ||
+    mLower.includes('వీడ్కోలు')
+  ) {
+    const byeAnswers: Record<LanguageMode, string> = {
+      en: `Goodbye for now, ${studentName}! 👋 Take care and remember that consistent daily curiosity leads to mastery. I'll be right here whenever you're ready to study!`,
+      ta: `சென்று வாருங்கள் ${studentName}! 👋 தினசரி விடாமுயற்சி உங்களை வெற்றியாளராக்கும். எப்போது சந்தேகம் வந்தாலும் நான் உங்களுக்கு உதவ காத்திருக்கிறேன்!`,
+      hi: `अलविदा ${studentName}! 👋 अपना ख्याल रखें। निरंतर अभ्यास ही सफलता की कुंजी है। जब भी कोई संदेह हो, मैं हमेशा यहीं हूँ!`,
+      es: `¡Hasta pronto, ${studentName}! 👋 ¡Sigue con esa gran curiosidad académica! Estaré aquí cuando quieras continuar.`,
+      fr: `Au revoir, ${studentName} ! 👋 Bravo pour vos efforts aujourd'hui. Je reste à votre disposition à tout moment !`,
+      te: `మళ్ళీ కలుద్దాం ${studentName}! 👋 బాగా చదువుకోండి. మీకు ఎప్పుడు సందేహం వచ్చినా సహాయం చేయడానికి నేను ఇక్కడే ఉంటాను!`
+    };
+    return { reply: byeAnswers[language] || byeAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 6. Discrete Mathematics & Propositional Logic
   if (
     mLower.includes('discrete') ||
     mLower.includes('truth table') ||
@@ -387,6 +599,7 @@ Instructions:
     mLower.includes('graph theory') ||
     mLower.includes('induction') ||
     mLower.includes('boolean') ||
+    mLower.includes('predicate') ||
     mLower.includes('தர்க்க') ||
     mLower.includes('கணிதம்') ||
     mLower.includes('तर्क')
@@ -426,7 +639,7 @@ Cada argumento se reduce a Verdadero (1) o Falso (0).
       fr: `En Mathématiques Discrètes et Logique concernant "${message}":
 Tout se résume aux valeurs Vrai (1) ou Faux (0).
 • Conjonction (P ∧ Q): Vrai seulement si P et Q sont Vrais.
-• Disjonction (P ∨ Q): Vrai si au moins une variable est Vraie.
+• Disjonction (P ∨ Q): Vrai si au menos une variable est Vraie.
 • Implication (P → Q): Vrai sauf dans le cas où Vrai implique Faux.
 • Équivalence (P ↔ Q): Vrai si les deux ont la même valeur.
 Souhaitez-vous explorer une table de vérité ou un graphe particulier?`,
@@ -441,7 +654,57 @@ Souhaitez-vous explorer une table de vérité ou un graphe particulier?`,
     return { reply: discreteAnswers[language] || discreteAnswers.en, source: 'socratic_engine' };
   }
 
-  // 3. Physics & Mechanics
+  // 7. Computer Science & Coding
+  if (
+    mLower.includes('code') ||
+    mLower.includes('python') ||
+    mLower.includes('javascript') ||
+    mLower.includes('algorithm') ||
+    mLower.includes('function') ||
+    mLower.includes('loop') ||
+    mLower.includes('array') ||
+    mLower.includes('recursion') ||
+    mLower.includes('data structure') ||
+    mLower.includes('நிரலாக்கம்') ||
+    mLower.includes('कोडिंग')
+  ) {
+    const csAnswers: Record<LanguageMode, string> = {
+      en: `In Computer Science & Programming regarding "${message}":
+Every algorithm is simply a deterministic set of instructions that transforms input data into desired output:
+• **Time Complexity (Big-O)**: Measures how execution time scales as input size (N) grows (e.g. O(1), O(log N), O(N), O(N²)).
+• **State & Memory**: Variables store intermediate state in RAM; stack memory handles function call frames while heap memory stores dynamically allocated structures.
+• **Modularity**: Breaking problems into pure functions prevents side-effects and makes code testable and maintainable.
+
+Would you like to write a Python/JavaScript code snippet or trace an algorithm together?`,
+      ta: `கணினி அறிவியலில் "${message}" பற்றி:
+நிரலாக்கத்தின் எந்தவொரு நெறிமுறையும் (Algorithm) உள்ளீட்டைப் பெற்று விதிகளின்படி வெளியீடாக மாற்றும் வழிமுறையாகும்:
+• **நேரச் சிக்கல்தன்மை (Time Complexity)**: உள்ளீட்டின் அளவு (N) அதிகரிக்கும் போது நெறிமுறை எடுக்கும் நேரத்தை Big-O குறிக்கிறது.
+• **மாறிகள் மற்றும் நினைவகம்**: தகவல்கள் நினைவகத்தில் சேமிக்கப்பட்டு கணக்கீடுகள் நிகழ்த்தப்படுகின்றன.
+குறிப்பிட்ட நிரல் (Code) அல்லது வழிமுறையை நாம் ஒன்றாக எழுதிப் பார்க்கலாமா?`,
+      hi: `कंप्यूटर विज्ञान और कोडिंग में "${message}" के संदर्भ में:
+प्रत्येक एल्गोरिथ्म इनपुट को वांछित आउटपुट में बदलने के लिए सटीक निर्देशों का एक क्रम है:
+• **टाइम कॉम्प्लेक्सिटी (Big-O)**: यह मापता है कि इनपुट (N) बढ़ने पर कोड का समय कैसे बढ़ता है (जैसे O(1), O(N))।
+• **डेटा संरचनाएं**: ऐरे, लिंक्ड लिस्ट और ट्री डेटा को कुशलतापूर्वक व्यवस्थित करने में मदद करते हैं।
+क्या आप कोई पायथन या जावास्क्रिप्ट कोड उदाहरण देखना चाहेंगे?`,
+      es: `En Ciencias de la Computación sobre "${message}":
+Todo algoritmo es una secuencia lógica de pasos para transformar entradas en salidas eficientes:
+• Complejidad temporal (Big-O): describe cómo escala el tiempo según el tamaño de datos (N).
+• Estructuras de datos: organizan la memoria para optimizar búsquedas e inserciones.
+¿Te gustaría escribir un fragmento de código o analizar un algoritmo?`,
+      fr: `En Informatique concernant "${message}":
+Tout algorithme transforme des données d'entrée en résultat selon des instructions précises :
+• Complexité (Big-O) : évalue le temps d'exécution en fonction de la taille N.
+• Structures de données : permettent d'optimiser l'accès et le stockage en mémoire.
+Souhaitez-vous écrire un script d'exemple ensemble ?`,
+      te: `కంప్యూటర్ సైన్స్ లో "${message}" గురించి:
+ప్రతి అల్గариథమ్ ఇన్‌పుట్‌లను సరైన ఔట్‌పుట్‌గా మార్చే దశలవారీ సూచనల సమాహారం:
+• **టైమ్ కాంప్లెక్సిటీ (Big-O)**: డేటా పెరిగేకొద్దీ ప్రోగ్రామ్ వేగం ఎలా మారుతుందో తెలియజేస్తుంది.
+మనం ఏదైనా పైథాన్ కోడ్ ఉదాహరణను చూద్దామా?`
+    };
+    return { reply: csAnswers[language] || csAnswers.en, source: 'socratic_engine' };
+  }
+
+  // 8. Physics & Mechanics
   if (
     mLower.includes('force') ||
     mLower.includes('newton') ||
@@ -449,6 +712,7 @@ Souhaitez-vous explorer une table de vérité ou un graphe particulier?`,
     mLower.includes('acceleration') ||
     mLower.includes('gravity') ||
     mLower.includes('energy') ||
+    mLower.includes('momentum') ||
     mLower.includes('இயற்பியல்') ||
     mLower.includes('விசை') ||
     mLower.includes('बल') ||
@@ -475,72 +739,99 @@ La deuxième loi de Newton énonce que F = m × a. L'énergie mécanique totale 
     return { reply: physicsAnswers[language] || physicsAnswers.en, source: 'socratic_engine' };
   }
 
-  // 4. Photosynthesis & Biology
+  // 9. Photosynthesis & Biology
   if (
     mLower.includes('plant') ||
     mLower.includes('leaf') ||
     mLower.includes('chloroplast') ||
     mLower.includes('photo') ||
+    mLower.includes('biology') ||
+    mLower.includes('cell') ||
+    mLower.includes('dna') ||
     mLower.includes('ஒளிச்சேர்க்கை') ||
+    mLower.includes('உயிரியல்') ||
     mLower.includes('प्रकाश')
   ) {
     const bioAnswers: Record<LanguageMode, string> = {
       en: `Regarding plant biology in "${message}":
 In photosynthesis, chloroplast thylakoids capture sunlight photons to split water molecules (photolysis), releasing oxygen. The chemical equation is:
 6CO₂ + 6H₂O + Sunlight ➔ C₆H₁₂O₆ (Glucose) + 6O₂ (Oxygen).
-This glucose serves as stored chemical energy, while oxygen sustains all aerobic life on Earth!`,
+This glucose serves as stored chemical energy, while oxygen sustains all aerobic life on Earth! Which phase (light-dependent or Calvin cycle) shall we explore?`,
       ta: `தாவர உயிரியலில் "${message}" பற்றி:
 ஒளிச்சேர்க்கையில், குளோரோபிளாஸ்ட்கள் சூரிய ஒளியைப் பயன்படுத்தி நீரை பிளந்து ஆக்சிஜனை வெளியிடுகின்றன:
-6CO₂ + 6H₂O + சூரிய ஒளி ➔ C₆H₁₂O₆ (குளுக்கோஸ்) + 6O₂ (ஆக்சிஜன்).`,
+6CO₂ + 6H₂O + சூரிய ஒளி ➔ C₆H₁₂O₆ (குளுக்கோஸ்) + 6O₂ (ஆக்சிஜன்).
+இந்த குளுக்கோஸ் தாவரத்தின் ஆற்றலாக சேமிக்கப்படுகிறது, ஆக்சிஜன் உயிரினங்களின் சுவாசத்திற்கு உதவுகிறது!`,
       hi: `पादप जीवविज्ञान में "${message}":
-प्रकाश संश्लेषण में पत्तियां सूर्य के प्रकाश, पानी और CO₂ से ग्लूकोज और ऑक्सीजन बनाती हैं: 6CO₂ + 6H₂O + प्रकाश ➔ C₆H₁₂O₆ + 6O₂।`,
-      es: `En biología sobre "${message}": Las plantas usan clorofila para transformar 6CO₂ + 6H₂O en C₆H₁₂O₆ (glucosa) y 6O₂ (oxígeno).`,
-      fr: `En biologie sur "${message}": La photosynthèse convertit 6CO₂ + 6H₂O en C₆H₁₂O₆ et 6O₂ grâce à l'énergie solaire.`,
+प्रकाश संश्लेषण में पत्तियां सूर्य के प्रकाश, पानी और CO₂ से ग्लूकोज और ऑक्सीजन बनाती हैं:
+6CO₂ + 6H₂O + प्रकाश ➔ C₆H₁₂O₆ + 6O₂।
+यह ग्लूकोज ऊर्जा के रूप में संचित होता है और ऑक्सीजन सभी जीवों को जीवन देती है।`,
+      es: `En biología sobre "${message}": Las plantas usan clorofila para transformar 6CO₂ + 6H₂O en C₆H₁₂O₆ (glucosa) y 6O₂ (oxígeno) con la energía solar.`,
+      fr: `En biologie sur "${message}": La photosynthèse convertit 6CO₂ + 6H₂O en C₆H₁₂O₆ et 6O₂ grâce à l'énergie solaire captée par la chlorophylle.`,
       te: `మొక్కల బయాలజీలో "${message}": కిరణజన్య సంయోగక్రియ ద్వారా సూర్యరశ్మి, నీరు, CO₂ తో గ్లూకోజ్ మరియు ప్రాణవాయువు (ఆక్సిజన్) తయారవుతాయి.`
     };
     return { reply: bioAnswers[language] || bioAnswers.en, source: 'socratic_engine' };
   }
 
-  // 5. General Socratic deduction for any query
-  const contextualResponses: Record<LanguageMode, string> = {
+  // 10. Universal Intelligent Socratic Response for ANY General Inquiry
+  const universalResponses: Record<LanguageMode, string> = {
     en: `Regarding "${message}":
-To master this conceptually in ${topicTitle}:
-1. Identify the foundational inputs and constraints governing the problem.
-2. Trace the step-by-step transformation: what rule or formula determines how inputs evolve?
-3. Verify by testing an edge case (what happens if variables double, or reach zero?).
+That's a fantastic question to think about deeply! 🌟
 
-When you break it down into cause and effect, the solution reveals itself naturally! Would you like to explore a concrete example together?`,
-    ta: `"${message}" பற்றிய விளக்கம்:
-${topicTitle}-ல் இதை ஆழமாகப் புரிந்து கொள்ள:
-1. முதலில் இந்த கேள்வியின் அடிப்படைக் காரணிகளையும் நிபந்தனைகளையும் பிரித்துப் பாருங்கள்.
-2. செயல்முறை விதியைக் கவனியுங்கள்: உள்ளீடுகள் எதன் அடிப்படையில் விளைவாக மாறுகின்றன?
-3. எல்லை நிபந்தனைகளை சோதித்து விடையை உறுதி செய்யுங்கள்.
-இதற்கு ஒரு எளிய உதாரணத்தைப் பார்க்கலாமா?`,
+Every foundational concept in science, mathematics, and logic follows three core principles:
+1. **Inputs & Causes**: What are the starting components and initial conditions?
+2. **The Mechanism**: What fundamental law, formula, or logic governs how they interact and evolve?
+3. **The Outcome**: How can we predict or test the resulting behavior?
+
+When you connect the underlying cause to the effect, the answer becomes crystal clear! Would you like me to walk through a concrete example or solve a specific problem with you?`,
+    ta: `"${message}" பற்றிய உங்கள் கேள்வி:
+சிந்தித்துப் பார்க்க வேண்டிய அருமையான கேள்வி! 🌟
+
+அறிவியல், கணிதம் மற்றும் தர்க்கவியலின் எந்தவொரு அடிப்படைக் கோட்பாடும் மூன்று முக்கியப் படிகளைக் கொண்டுள்ளது:
+1. **ஆரம்பக் காரணிகள்**: தொடக்க நிலைகளும் அதற்கான உள்ளீடுகளும் எவை?
+2. **செயல்முறை விதி**: அவை எவ்வாறு செயல்படுகின்றன என்பதைத் தீர்மானிக்கும் அடிப்படை விதி எது?
+3. **விளைவு மற்றும் சரிபார்ப்பு**: அதன் இறுதி விளைவு எவ்வாறு அமையும் என்பதை நாம் எவ்வாறு கணிக்க முடியும்?
+
+காரணத்தையும் விளைவையும் இணைத்துப் பார்க்கும்போது எந்தவொரு கடினமான பாடமும் எளிதில் புரியும்! இதற்கு ஒரு எளிய நடைமுறை உதாரணத்தைப் பார்க்கலாமா?`,
     hi: `"${message}" के संदर्भ में:
-${topicTitle} में इसे गहराई से समझने के लिए:
-1. सबसे पहले मुख्य इनपुट और सीमाओं की पहचान करें।
-2. कार्यप्रणाली के नियम का पालन करें कि इनपुट कैसे आउटपुट बनता है।
-3. चरम सीमा (edge case) का परीक्षण करके उत्तर की पुष्टि करें।
-क्या हम एक सरल उदाहरण के साथ इसे हल करें?`,
-    es: `Sobre "${message}":
-Para comprenderlo a fondo en ${topicTitle}:
-1. Identifica las variables y condiciones iniciales.
-2. Sigue la regla de transformación paso a paso.
-3. Verifica con un caso límite. ¿Te gustaría ver un ejemplo práctico?`,
-    fr: `Concernant "${message}":
-Pour maîtriser cela dans ${topicTitle}:
-1. Identifiez les paramètres initiaux et contraintes.
-2. Suivez la loi de transformation pas à pas.
-3. Testez un cas limite pour vérifier. Souhaitez-vous un exemple concret?`,
+यह गहराई से विचार करने के लिए एक शानदार प्रश्न है! 🌟
+
+विज्ञान, गणित और तर्कशास्त्र का प्रत्येक सिद्धांत तीन मुख्य चरणों पर आधारित होता है:
+1. **शुरुआती कारण व इनपुट**: प्रारंभिक स्थितियां और घटक क्या हैं?
+2. **कार्यप्रणाली का नियम**: कौन सा प्राकृतिक नियम या सूत्र उनके परस्पर प्रभाव को नियंत्रित करता है?
+3. **परिणाम व परीक्षण**: हम परिणामी व्यवहार का पूर्वानुमान कैसे लगा सकते हैं?
+
+जब आप कारण और प्रभाव को जोड़कर देखते हैं, तो उत्तर पूरी तरह स्पष्ट हो जाता है! क्या आप किसी उदाहरण के साथ इसे समझना चाहेंगे?`,
+    es: `Respecto a "${message}":
+¡Es una pregunta excelente para reflexionar en profundidad! 🌟
+
+Cualquier concepto en ciencias, matemáticas o lógica se basa en tres principios:
+1. **Condiciones iniciales**: ¿Cuáles son las variables y causas de partida?
+2. **El mecanismo**: ¿Qué ley fundamental o fórmula rige su transformación?
+3. **El resultado comprobable**: ¿Cómo podemos verificar el comportamiento resultante?
+
+¿Te gustaría que analicemos un ejemplo práctico paso a paso?`,
+    fr: `Concernant "${message}" :
+C'est une excellente question à explorer en profondeur ! 🌟
+
+Tout concept fondamental en sciences, mathématiques ou logique repose sur trois piliers :
+1. **Les causes initiales** : Quels sont les éléments de départ ?
+2. **Le mécanisme** : Quelle loi ou formule régit leur interaction ?
+3. **Le résultat observable** : Comment tester et vérifier le résultat ?
+
+Souhaitez-vous que nous examinions ensemble un exemple concret ?`,
     te: `"${message}" గురించి:
-${topicTitle} లో దీన్ని అర్థం చేసుకోవడానికి:
-1. ముందుగా ప్రధాన ఇన్‌పుట్‌లు మరియు నిబంధనలను గుర్తించండి.
-2. నియమాల ప్రకారం అవి ఎలా మారుతున్నాయో పరిశీలించండి.
-3. సరిహద్దు విలువలను పరీక్షించి పరిష్కారాన్ని ధృవీకరించండి. ఒక ఉదాహరణతో చూద్దామా?`
+ఇది ఆలోచించదగిన అద్భుతమైన సందేహం! 🌟
+
+సైన్స్, మ్యాథ్స్ లేదా లాజిక్ లోని ప్రతి కాన్సెప్ట్ 3 ముఖ్య సూత్రాలపై ఆధారపడి ఉంటుంది:
+1. **ప్రారంభ కారకాలు**: సమస్య యొక్క ప్రాథమిక నిబంధనలు ఏమిటి?
+2. **నియమ విధానం**: అవి ఎలా పనిచేస్తాయో నిర్ణయించే సూత్రం ఏది?
+3. **ఫలితం & పరీక్ష**: తుది ఫలితాన్ని మనం ఎలా ధృవీకరించగలం?
+
+కారణాన్ని మరియు ప్రభావాన్ని అర్థం చేసుకుంటే ఏ విషయమైనా సులభంగా బోధపడుతుంది! ఒక ఉదాహరణతో చూద్దామా?`
   };
 
   return {
-    reply: contextualResponses[language] || contextualResponses.en,
+    reply: universalResponses[language] || universalResponses.en,
     source: 'socratic_engine'
   };
 }
