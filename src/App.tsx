@@ -1542,6 +1542,16 @@ export const App: React.FC = () => {
         isDarkMode={isDarkMode}
         preferredLanguage={languageMode}
         studentName={activeStudent?.name || 'Student'}
+        currentTopic={currentTopic}
+        allTopics={topics}
+        currentConceptIndex={currentConceptIndex}
+        onSelectTopic={(topicId) => {
+          setSelectedTopicId(topicId);
+          setCurrentConceptIndex(0);
+        }}
+        onSelectConceptIndex={(idx) => {
+          setCurrentConceptIndex(idx);
+        }}
       />
     </div>
   );

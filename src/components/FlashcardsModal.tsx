@@ -7,23 +7,24 @@ import {
   X,
   CheckCircle2,
   Clock,
-  Sparkles,
   ChevronLeft,
   ChevronRight,
-  Flame,
-  Award,
-  Zap,
+  BookOpen,
   HelpCircle,
-  ThumbsUp
+  ExternalLink,
+  Sparkles,
+  GraduationCap
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { LanguageMode } from '../types';
+import { CurriculumTopic, LanguageMode } from '../types';
 import {
   FlashcardItem,
   getStoredFlashcards,
   getDueFlashcards,
   reviewFlashcard,
-  ReviewRating
+  ReviewRating,
+  generateFlashcardsFromTopic,
+  generateFlashcardsFromAllTopics
 } from '../utils/flashcards';
 import { speechEngine } from '../utils/speech';
 
@@ -33,6 +34,11 @@ interface FlashcardsModalProps {
   isDarkMode: boolean;
   preferredLanguage: LanguageMode;
   studentName?: string;
+  currentTopic?: CurriculumTopic;
+  allTopics?: CurriculumTopic[];
+  currentConceptIndex?: number;
+  onSelectTopic?: (topicId: string) => void;
+  onSelectConceptIndex?: (index: number) => void;
 }
 
 export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
@@ -40,14 +46,43 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
   onClose,
   isDarkMode,
   preferredLanguage,
-  studentName = 'Student'
+  studentName = 'Student',
+  currentTopic,
+  allTopics = [],
+  currentConceptIndex = 0,
+  onSelectTopic,
+  onSelectConceptIndex
 }) => {
-  const [activeTab, setActiveTab] = useState<'due' | 'all'>('due');
+  // Tabs: 'current' (Active Lesson & Concepts) | 'due' (24h Review) | 'all' (Master Deck)
+  const [activeTab, setActiveTab] = useState<'current' | 'due' | 'all'>('current');
+  
+  // Topic selection (defaults to active topic)
+  const [selectedTopicId, setSelectedTopicId] = useState<string>(
+    currentTopic?.id || (allTopics.length > 0 ? allTopics[0].id : '')
+  );
+
+  // Concept selection: 'all' or specific concept index (0, 1, 2, 3, 4)
+  const [selectedConceptFilter, setSelectedConceptFilter] = useState<'all' | number>(
+    currentConceptIndex !== undefined ? currentConceptIndex : 'all'
+  );
+
   const [cards, setCards] = useState<FlashcardItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [reviewedCount, setReviewedCount] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
+
+  // Sync with currentTopic / currentConceptIndex when modal opens or props change
+  useEffect(() => {
+    if (isOpen) {
+      if (currentTopic?.id) {
+        setSelectedTopicId(currentTopic.id);
+      }
+      if (currentConceptIndex !== undefined) {
+        setSelectedConceptFilter(currentConceptIndex);
+      }
+    }
+  }, [isOpen, currentTopic?.id, currentConceptIndex]);
 
   // Sync speech engine
   useEffect(() => {
@@ -57,25 +92,43 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     return unsub;
   }, []);
 
-  // Load cards whenever modal opens or tab changes
+  // Compute active chosen topic object
+  const activeChosenTopic = allTopics.find(t => t.id === selectedTopicId) || currentTopic || allTopics[0];
+
+  // Refresh and filter cards whenever selection, tab, or language changes
   useEffect(() => {
     if (!isOpen) return;
-    refreshCards(activeTab);
-  }, [isOpen, activeTab]);
 
-  const refreshCards = (tab: 'due' | 'all') => {
-    const dueCards = getDueFlashcards();
-    const allCards = getStoredFlashcards();
+    let loadedCards: FlashcardItem[] = [];
 
-    if (tab === 'due') {
-      // If no cards are due, give the user the option or fallback gracefully
-      setCards(dueCards);
+    if (activeTab === 'current') {
+      if (activeChosenTopic) {
+        const topicCards = generateFlashcardsFromTopic(activeChosenTopic, preferredLanguage);
+        if (selectedConceptFilter === 'all') {
+          loadedCards = topicCards;
+        } else {
+          loadedCards = topicCards.filter(c => c.conceptIndex === selectedConceptFilter);
+          // Fallback if index not matched
+          if (loadedCards.length === 0 && topicCards.length > 0) {
+            loadedCards = topicCards;
+          }
+        }
+      }
+    } else if (activeTab === 'due') {
+      loadedCards = getDueFlashcards();
     } else {
-      setCards(allCards);
+      // 'all'
+      if (allTopics.length > 0) {
+        loadedCards = generateFlashcardsFromAllTopics(allTopics, preferredLanguage);
+      } else {
+        loadedCards = getStoredFlashcards();
+      }
     }
+
+    setCards(loadedCards);
     setCurrentIndex(0);
     setIsFlipped(false);
-  };
+  }, [isOpen, activeTab, selectedTopicId, selectedConceptFilter, preferredLanguage, activeChosenTopic, allTopics]);
 
   if (!isOpen) return null;
 
@@ -92,7 +145,7 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     if (!currentCard) return;
 
     speechEngine.stop();
-    reviewFlashcard(currentCard.id, rating);
+    reviewFlashcard(currentCard, rating);
     setReviewedCount(prev => prev + 1);
 
     if (rating === 'good' || rating === 'easy') {
@@ -108,8 +161,14 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     if (currentIndex + 1 < cards.length) {
       setCurrentIndex(currentIndex + 1);
     } else {
-      // Completed current batch
-      refreshCards(activeTab);
+      // Completed batch - reload
+      if (activeTab === 'due') {
+        const remainingDue = getDueFlashcards();
+        setCards(remainingDue);
+        setCurrentIndex(0);
+      } else {
+        setCurrentIndex(0);
+      }
     }
   };
 
@@ -121,13 +180,34 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     }
   };
 
+  const handleTopicChange = (newTopicId: string) => {
+    setSelectedTopicId(newTopicId);
+    setSelectedConceptFilter('all');
+    if (onSelectTopic) {
+      onSelectTopic(newTopicId);
+    }
+  };
+
+  const handleConceptChange = (conceptIdx: 'all' | number) => {
+    setSelectedConceptFilter(conceptIdx);
+    if (typeof conceptIdx === 'number' && onSelectConceptIndex) {
+      onSelectConceptIndex(conceptIdx);
+    }
+  };
+
+  // Get localized topic title
+  const getTopicTitle = (topic?: CurriculumTopic) => {
+    if (!topic) return 'Lesson';
+    return topic.title?.[preferredLanguage] || topic.title?.en || topic.subject || 'Lesson';
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
-      <div className={`w-full max-w-xl max-h-[92vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden transition-all ${
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 md:p-4 animate-fadeIn">
+      <div className={`w-full max-w-2xl max-h-[94vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden transition-all ${
         isDarkMode ? 'bg-slate-900 border-indigo-500/30 text-white' : 'bg-white border-indigo-100 text-slate-900 shadow-indigo-100/50'
       }`}>
         {/* Header */}
-        <div className={`p-5 border-b flex items-center justify-between transition-colors ${
+        <div className={`p-4 md:p-5 border-b flex items-center justify-between transition-colors ${
           isDarkMode ? 'bg-slate-950/80 border-slate-800' : 'bg-gradient-to-r from-indigo-50/80 via-white to-indigo-50/80 border-indigo-100'
         }`}>
           <div className="flex items-center gap-3">
@@ -139,14 +219,14 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
               </div>
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-black text-sm md:text-base">Spaced Repetition Flashcards</h3>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
-                  24h Retention Deck
+                  Adaptive Deck
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Strengthen memory pathways with interval recall
+                Dynamically generated for your chosen lesson &amp; concept
               </p>
             </div>
           </div>
@@ -163,10 +243,22 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
         </div>
 
         {/* Tab Selector & Stats Bar */}
-        <div className={`px-5 py-2.5 border-b flex items-center justify-between text-xs transition-colors ${
+        <div className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs transition-colors ${
           isDarkMode ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-indigo-50'
         }`}>
           <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-200/60 dark:bg-slate-800/80">
+            <button
+              onClick={() => setActiveTab('current')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all text-xs flex items-center gap-1.5 ${
+                activeTab === 'current'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-indigo-600'
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>Current Lesson</span>
+            </button>
+
             <button
               onClick={() => setActiveTab('due')}
               className={`px-3 py-1.5 rounded-xl font-bold transition-all text-xs flex items-center gap-1.5 ${
@@ -176,7 +268,7 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
               }`}
             >
               <Clock className="w-3.5 h-3.5" />
-              <span>Due Today</span>
+              <span>Due (24h)</span>
               {dueCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-400 text-slate-900 font-extrabold">
                   {dueCount}
@@ -193,7 +285,7 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Practice All</span>
+              <span>All Lessons Deck</span>
             </button>
           </div>
 
@@ -207,8 +299,86 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
           </div>
         </div>
 
+        {/* Dynamic Lesson & Concept Selectors */}
+        <div className={`p-3 md:px-5 border-b space-y-2.5 transition-colors ${
+          isDarkMode ? 'bg-slate-950/20 border-slate-800' : 'bg-indigo-50/30 border-indigo-100/60'
+        }`}>
+          {/* Row 1: Lesson / Topic Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
+                Lesson:
+              </span>
+              <select
+                value={selectedTopicId}
+                onChange={(e) => handleTopicChange(e.target.value)}
+                className={`text-xs font-bold py-1.5 px-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all ${
+                  isDarkMode
+                    ? 'bg-slate-800 border-slate-700 text-white'
+                    : 'bg-white border-slate-200 text-slate-800 shadow-sm'
+                }`}
+              >
+                {allTopics.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {getTopicTitle(t)} {t.id === currentTopic?.id ? '(Active)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {currentCard?.topicTitle && (
+              <span className="text-[11px] font-medium text-slate-400">
+                {activeChosenTopic?.badge ? `${activeChosenTopic.badge} • ` : ''}{activeChosenTopic?.subject}
+              </span>
+            )}
+          </div>
+
+          {/* Row 2: Concept / Unit Filter Pills */}
+          {activeTab === 'current' && activeChosenTopic && Array.isArray(activeChosenTopic.concepts) && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5 no-scrollbar">
+              <span className="text-[11px] font-bold text-slate-400 whitespace-nowrap mr-1">
+                Concept:
+              </span>
+
+              <button
+                onClick={() => handleConceptChange('all')}
+                className={`px-2.5 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                  selectedConceptFilter === 'all'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                All Units ({activeChosenTopic.concepts.length})
+              </button>
+
+              {activeChosenTopic.concepts.map((concept, idx) => {
+                const isSelected = selectedConceptFilter === idx;
+                const conceptTitle = concept.title?.[preferredLanguage] || concept.title?.en || `Unit ${idx + 1}`;
+                return (
+                  <button
+                    key={concept.id}
+                    onClick={() => handleConceptChange(idx)}
+                    className={`px-2.5 py-1 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1 ${
+                      isSelected
+                        ? 'bg-indigo-600 text-white shadow-sm font-bold ring-2 ring-indigo-400/30'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                    title={conceptTitle}
+                  >
+                    <span>Unit {idx + 1}</span>
+                    <span className="max-w-[110px] truncate text-[10px] opacity-80">
+                      {conceptTitle.replace(/^(Unit\s*\d+:?\s*)/i, '')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Main Flashcard Container */}
-        <div className="flex-1 p-5 md:p-6 overflow-y-auto flex flex-col items-center justify-center min-h-[360px]">
+        <div className="flex-1 p-4 md:p-6 overflow-y-auto flex flex-col items-center justify-center min-h-[350px]">
           {totalCards === 0 ? (
             /* Empty State */
             <div className="text-center py-8 space-y-4 max-w-sm">
@@ -216,21 +386,23 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
                 🎉
               </div>
               <h4 className="font-extrabold text-base md:text-lg">
-                {activeTab === 'due' ? 'All Due Cards Completed!' : 'No Flashcards Found'}
+                {activeTab === 'due' ? 'No Due Cards Right Now!' : 'No Flashcards Available'}
               </h4>
               <p className="text-xs text-slate-500 leading-relaxed">
                 {activeTab === 'due'
-                  ? 'You are all caught up for the next 24 hours! Completed unit tests will automatically appear here when they mature for spaced review.'
-                  : 'Master any lesson unit or complete logic puzzles to automatically add them to your review deck.'}
+                  ? 'All spaced repetition cards are up to date! Switch to "Current Lesson" to practice the concepts from your current topic anytime.'
+                  : 'Select any lesson or unit above to dynamically practice its key concepts and logic challenges.'}
               </p>
-              {activeTab === 'due' && (
-                <button
-                  onClick={() => setActiveTab('all')}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-md transition-all"
-                >
-                  Practice All Deck Cards Now
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  setActiveTab('current');
+                  setSelectedConceptFilter('all');
+                }}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-md transition-all inline-flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Practice Current Lesson Cards
+              </button>
             </div>
           ) : (
             /* Interactive 3D Flip Card */
@@ -240,7 +412,7 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
                 className="w-full cursor-pointer transition-all duration-300 transform perspective-1000 group select-none"
               >
                 <div
-                  className={`relative w-full min-h-[290px] rounded-3xl p-6 border shadow-xl flex flex-col justify-between transition-all duration-500 ${
+                  className={`relative w-full min-h-[300px] rounded-3xl p-6 border shadow-xl flex flex-col justify-between transition-all duration-500 ${
                     isFlipped
                       ? isDarkMode
                         ? 'bg-gradient-to-br from-slate-900 via-indigo-950/40 to-slate-900 border-indigo-500/50 shadow-indigo-950/50'
@@ -252,16 +424,16 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
                 >
                   {/* Card Header */}
                   <div className="flex items-center justify-between gap-2 border-b pb-3 mb-3 border-slate-200/60 dark:border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] uppercase font-black px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                    <div className="flex items-center gap-2 overflow-hidden">
+                      <span className="text-[10px] uppercase font-black px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 whitespace-nowrap">
                         {currentCard.topicTitle}
                       </span>
-                      <span className="text-[11px] font-bold text-slate-500 truncate max-w-[200px]">
+                      <span className="text-[11px] font-bold text-slate-500 truncate max-w-[220px]">
                         {currentCard.conceptTitle}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -319,6 +491,13 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
                         {currentCard.analogy && (
                           <p className="text-xs text-amber-600 dark:text-amber-300 italic bg-amber-500/10 p-2.5 rounded-xl border border-amber-500/20">
                             💡 <strong>Analogy:</strong> "{currentCard.analogy}"
+                          </p>
+                        )}
+
+                        {/* Detailed Explanation */}
+                        {currentCard.explanation && (
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {currentCard.explanation}
                           </p>
                         )}
                       </div>
@@ -422,8 +601,8 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
             </button>
           </div>
 
-          <span className="text-[11px] text-slate-400">
-            Next review interval grows as you answer correctly!
+          <span className="text-[11px] text-slate-400 hidden sm:inline">
+            Flashcards dynamically match your selected lesson &amp; unit
           </span>
 
           <button
