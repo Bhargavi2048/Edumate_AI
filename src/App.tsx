@@ -13,7 +13,6 @@ import {
   Sparkle,
   Key,
   Activity,
-  Camera,
   Layers,
   FileText
 } from 'lucide-react';
@@ -996,20 +995,6 @@ export const App: React.FC = () => {
             >
               <FileText className="w-3.5 h-3.5 text-indigo-500" />
               <span className="hidden sm:inline">Export Notes</span>
-            </button>
-
-            {/* Multimodal Diagram Vision Button */}
-            <button
-              onClick={() => setIsDiagramVisionOpen(true)}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-bold transition-all ${
-                isDarkMode
-                  ? 'bg-slate-900 hover:bg-slate-800 border-cyan-500/30 text-cyan-300'
-                  : 'bg-white hover:bg-cyan-50/50 border-cyan-200 text-cyan-700 shadow-sm'
-              }`}
-              title="Snap Handwritten Diagram or Chalkboard Equation with Camera OCR"
-            >
-              <Camera className="w-3.5 h-3.5 text-cyan-500" />
-              <span className="hidden sm:inline">Diagram Vision</span>
             </button>
 
             {/* Study Materials Upload */}
