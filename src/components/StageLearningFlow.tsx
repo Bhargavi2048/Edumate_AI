@@ -11,22 +11,26 @@ import {
   HelpCircle,
   ThumbsUp,
   Flame,
-  Brain
+  Brain,
+  FileText
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { ConceptStep, LanguageMode, LearningStage } from '../types';
 import { UI_TRANSLATIONS } from '../utils/translations';
+import { saveFlashcardFromConcept } from '../utils/flashcards';
 
 interface StageLearningFlowProps {
   concept: ConceptStep;
   language: LanguageMode;
   isDarkMode: boolean;
   currentStage: LearningStage;
+  topicTitle?: string;
   onStageChange: (stage: LearningStage) => void;
   onConceptMastered: (conceptId: string) => void;
   onRequestSimplerExplanation: () => void;
   onCompleteUnit?: () => void;
   onRatingSubmitted?: (rating: number) => void;
+  onExportSummary?: () => void;
 }
 
 export const StageLearningFlow: React.FC<StageLearningFlowProps> = ({
@@ -34,11 +38,13 @@ export const StageLearningFlow: React.FC<StageLearningFlowProps> = ({
   language,
   isDarkMode,
   currentStage,
+  topicTitle,
   onStageChange,
   onConceptMastered,
   onRequestSimplerExplanation,
   onCompleteUnit,
-  onRatingSubmitted
+  onRatingSubmitted,
+  onExportSummary
 }) => {
   const [selectedRating, setSelectedRating] = useState<number | null>(null);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
@@ -87,6 +93,12 @@ export const StageLearningFlow: React.FC<StageLearningFlowProps> = ({
         spread: 75,
         origin: { y: 0.6 }
       });
+      // Automatically save logic challenge into 24h Spaced Repetition deck
+      try {
+        saveFlashcardFromConcept(concept, topicTitle || 'General Topic', language);
+      } catch (e) {
+        console.error('Failed to auto-save flashcard:', e);
+      }
       onConceptMastered(concept.id);
       setTimeout(() => {
         onStageChange('appreciate');
@@ -492,13 +504,23 @@ export const StageLearningFlow: React.FC<StageLearningFlowProps> = ({
             </div>
 
             {/* Next Lesson Action */}
-            <div className="pt-2 flex items-center justify-center gap-3">
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
               <button
                 onClick={() => onStageChange('explain')}
                 className="px-4 py-2.5 rounded-xl border text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white transition-colors"
               >
                 {UI_TRANSLATIONS[language]?.reviewExplanation || 'Review Explanation'}
               </button>
+              {onExportSummary && (
+                <button
+                  onClick={onExportSummary}
+                  className="px-4 py-2.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
+                  title="Export study summary notes as PDF or Markdown"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Export Summary</span>
+                </button>
+              )}
               {onCompleteUnit && (
                 <button
                   onClick={onCompleteUnit}

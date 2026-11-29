@@ -172,6 +172,10 @@ class SpeechEngine {
     }
   }
 
+  public stop() {
+    this.stopSpeaking();
+  }
+
   public testVoice(lang: LanguageMode = 'en') {
     const greetings: Record<LanguageMode, string> = {
       en: 'Hello! I am your teacher Ms. Emily. Ready to learn together today?',

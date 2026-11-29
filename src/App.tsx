@@ -13,7 +13,9 @@ import {
   Sparkle,
   Key,
   Activity,
-  Camera
+  Camera,
+  Layers,
+  FileText
 } from 'lucide-react';
 
 import { CURRICULUM_DATA } from './data/curriculum';
@@ -39,6 +41,9 @@ import { MonitoringBoardModal } from './components/MonitoringBoardModal';
 import { DiagramVisionModal } from './components/DiagramVisionModal';
 import { FloatingChatbot } from './components/FloatingChatbot';
 import { LessonDoubtStation } from './components/LessonDoubtStation';
+import { StudySummaryExportModal } from './components/StudySummaryExportModal';
+import { FlashcardsModal } from './components/FlashcardsModal';
+import { getDueFlashcards } from './utils/flashcards';
 import { speechEngine } from './utils/speech';
 import { UI_TRANSLATIONS } from './utils/translations';
 import { analyzeStudentConfusionWithGemini, translateConceptWithGemini } from './utils/gemini';
@@ -74,6 +79,16 @@ export const App: React.FC = () => {
   const [isUnitCompletionModalOpen, setIsUnitCompletionModalOpen] = useState<boolean>(false);
   const [isMonitoringBoardOpen, setIsMonitoringBoardOpen] = useState<boolean>(false);
   const [isDiagramVisionOpen, setIsDiagramVisionOpen] = useState<boolean>(false);
+  const [isSummaryExportOpen, setIsSummaryExportOpen] = useState<boolean>(false);
+  const [isFlashcardsOpen, setIsFlashcardsOpen] = useState<boolean>(false);
+  const [dueFlashcardsCount, setDueFlashcardsCount] = useState<number>(0);
+
+  // Keep due flashcard count synced
+  useEffect(() => {
+    try {
+      setDueFlashcardsCount(getDueFlashcards().length);
+    } catch (e) {}
+  }, [isFlashcardsOpen, isUnitCompletionModalOpen, currentConceptIndex]);
 
   // Live Student Monitoring & Reaction State
   const [faceMonitoringState, setFaceMonitoringState] = useState<StudentFaceMonitoringState>({
@@ -947,6 +962,42 @@ export const App: React.FC = () => {
 
 
 
+            {/* Spaced Repetition Flashcards Deck */}
+            <button
+              onClick={() => {
+                setDueFlashcardsCount(getDueFlashcards().length);
+                setIsFlashcardsOpen(true);
+              }}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-bold transition-all ${
+                isDarkMode
+                  ? 'bg-slate-900 hover:bg-slate-800 border-amber-500/30 text-amber-300'
+                  : 'bg-white hover:bg-amber-50/50 border-amber-200 text-amber-800 shadow-sm'
+              }`}
+              title="Practice Spaced Repetition Flashcards (24h Review Deck)"
+            >
+              <Layers className="w-3.5 h-3.5 text-amber-500" />
+              <span className="hidden sm:inline">Flashcards</span>
+              {dueFlashcardsCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-extrabold animate-pulse">
+                  {dueFlashcardsCount}
+                </span>
+              )}
+            </button>
+
+            {/* One-Click Study Summary Export */}
+            <button
+              onClick={() => setIsSummaryExportOpen(true)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-bold transition-all ${
+                isDarkMode
+                  ? 'bg-slate-900 hover:bg-slate-800 border-indigo-500/30 text-indigo-300'
+                  : 'bg-white hover:bg-indigo-50/50 border-indigo-200 text-indigo-700 shadow-sm'
+              }`}
+              title="Export current unit study summary as PDF or Markdown"
+            >
+              <FileText className="w-3.5 h-3.5 text-indigo-500" />
+              <span className="hidden sm:inline">Export Notes</span>
+            </button>
+
             {/* Multimodal Diagram Vision Button */}
             <button
               onClick={() => setIsDiagramVisionOpen(true)}
@@ -1134,11 +1185,13 @@ export const App: React.FC = () => {
             language={languageMode}
             isDarkMode={isDarkMode}
             currentStage={currentStage}
+            topicTitle={topicTitle}
             onStageChange={stage => setCurrentStage(stage)}
             onConceptMastered={handleConceptMastered}
             onRequestSimplerExplanation={handleExplainSimpler}
             onCompleteUnit={() => setIsUnitCompletionModalOpen(true)}
             onRatingSubmitted={handleRatingSubmitted}
+            onExportSummary={() => setIsSummaryExportOpen(true)}
           />
 
           {/* Interactive Whiteboard Canvas & Visual Diagram */}
@@ -1253,6 +1306,13 @@ export const App: React.FC = () => {
         onSwitchTopic={() => {
           setIsUnitCompletionModalOpen(false);
           setIsOnboardingOpen(true);
+        }}
+        onExportSummary={() => {
+          setIsSummaryExportOpen(true);
+        }}
+        onOpenFlashcards={() => {
+          setDueFlashcardsCount(getDueFlashcards().length);
+          setIsFlashcardsOpen(true);
         }}
       />
 
@@ -1474,6 +1534,29 @@ export const App: React.FC = () => {
             gazeStatus: 'direct'
           }));
         }}
+      />
+
+      {/* One-Click Study Summary Export Modal */}
+      <StudySummaryExportModal
+        isOpen={isSummaryExportOpen}
+        onClose={() => setIsSummaryExportOpen(false)}
+        concept={currentConcept}
+        topicTitle={topicTitle}
+        language={languageMode}
+        studentName={activeStudent?.name || 'Student'}
+        isDarkMode={isDarkMode}
+      />
+
+      {/* Spaced Repetition Flashcards Studio Modal */}
+      <FlashcardsModal
+        isOpen={isFlashcardsOpen}
+        onClose={() => {
+          setIsFlashcardsOpen(false);
+          setDueFlashcardsCount(getDueFlashcards().length);
+        }}
+        isDarkMode={isDarkMode}
+        preferredLanguage={languageMode}
+        studentName={activeStudent?.name || 'Student'}
       />
     </div>
   );

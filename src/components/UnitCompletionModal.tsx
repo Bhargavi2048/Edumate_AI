@@ -25,6 +25,8 @@ interface UnitCompletionModalProps {
   onReviewUnit: () => void;
   onSwitchTopic: () => void;
   onViewCertificate?: () => void;
+  onExportSummary?: () => void;
+  onOpenFlashcards?: () => void;
 }
 
 export const UnitCompletionModal: React.FC<UnitCompletionModalProps> = ({
@@ -38,7 +40,9 @@ export const UnitCompletionModal: React.FC<UnitCompletionModalProps> = ({
   onContinueToNextUnit,
   onReviewUnit,
   onSwitchTopic,
-  onViewCertificate
+  onViewCertificate,
+  onExportSummary,
+  onOpenFlashcards
 }) => {
   if (!isOpen) return null;
 
@@ -171,7 +175,62 @@ export const UnitCompletionModal: React.FC<UnitCompletionModalProps> = ({
               </button>
             )}
 
-            {/* Option 2: Review current Unit */}
+            {/* Option 2: Export Study Summary (PDF / Markdown) */}
+            {onExportSummary && (
+              <button
+                onClick={onExportSummary}
+                className={`w-full p-3.5 rounded-2xl border text-xs font-bold transition-all flex items-center justify-between group ${
+                  isDarkMode
+                    ? 'bg-slate-950 hover:bg-slate-800 border-indigo-500/30 text-indigo-300'
+                    : 'bg-indigo-50/60 hover:bg-indigo-100/60 border-indigo-200 text-indigo-900 shadow-sm'
+                }`}
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <span className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-500 flex items-center justify-center text-sm">
+                    📄
+                  </span>
+                  <div>
+                    <div className="font-bold text-xs flex items-center gap-1.5">
+                      <span>Export Study Summary (PDF &amp; Notes)</span>
+                      <span className="text-[10px] bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-bold">New</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                      Download printable cheat sheet, formulas &amp; solved quiz
+                    </div>
+                  </div>
+                </div>
+                <Sparkles className="w-4 h-4 text-indigo-500 group-hover:rotate-12 transition-transform" />
+              </button>
+            )}
+
+            {/* Option 3: Spaced Repetition Flashcards */}
+            {onOpenFlashcards && (
+              <button
+                onClick={onOpenFlashcards}
+                className={`w-full p-3.5 rounded-2xl border text-xs font-bold transition-all flex items-center justify-between group ${
+                  isDarkMode
+                    ? 'bg-slate-950 hover:bg-slate-800 border-amber-500/30 text-amber-300'
+                    : 'bg-amber-50/60 hover:bg-amber-100/60 border-amber-200 text-amber-900 shadow-sm'
+                }`}
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <span className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center text-sm">
+                    🎴
+                  </span>
+                  <div>
+                    <div className="font-bold text-xs flex items-center gap-1.5">
+                      <span>Practice Spaced Repetition Flashcard</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                      Added to your 24h review deck to guarantee long-term retention
+                    </div>
+                  </div>
+                </div>
+                <RotateCcw className="w-4 h-4 text-amber-500 group-hover:rotate-180 transition-transform duration-500" />
+              </button>
+            )}
+
+            {/* Option 4: Review current Unit */}
             <button
               onClick={onReviewUnit}
               className={`w-full p-3.5 rounded-2xl border text-xs font-bold transition-all flex items-center justify-between ${
